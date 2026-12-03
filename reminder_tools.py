@@ -19,6 +19,7 @@ DEFAULT_REMINDERS_DATA = {
         "isha": {"name": "Isha (இஷா)", "time": "20:15", "enabled": True, "last_triggered": ""},
     },
     "alarms": [],
+    "memorable_dates": [],
     "custom_reminders": [
         {
             "id": "rem_hydrate",
@@ -56,6 +57,8 @@ def load_reminders() -> Dict[str, Any]:
                 data["prayer_times"] = json.loads(json.dumps(DEFAULT_REMINDERS_DATA["prayer_times"]))
             if "alarms" not in data:
                 data["alarms"] = []
+            if "memorable_dates" not in data:
+                data["memorable_dates"] = []
             if "custom_reminders" not in data:
                 data["custom_reminders"] = json.loads(json.dumps(DEFAULT_REMINDERS_DATA["custom_reminders"]))
             if "settings" not in data:

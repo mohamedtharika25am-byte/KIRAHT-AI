@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&family=Inter:wght@300;400;500;600&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/hud.css?v=5.7">
+  <link rel="stylesheet" href="/static/css/hud.css?v=5.8">
   <link rel="icon" type="image/png" href="/static/img/kiraht_ai_logo.png?v=4.0">
   <link rel="preload" as="image" href="/static/img/user_avatar.jpg">
   <style>
@@ -160,6 +160,39 @@
           <button class="cal-today-btn" id="cal-btn-today" title="Jump to today" type="button">TODAY</button>
           <span class="cal-today-text" id="cal-today-text">-- --- ----</span>
         </div>
+
+        <div class="cal-legend-row">
+          <span class="cal-leg-item"><i class="cal-dot cal-dot-holiday"></i> Holiday</span>
+          <span class="cal-leg-item"><i class="cal-dot cal-dot-islamic"></i> Islamic</span>
+          <span class="cal-leg-item"><i class="cal-dot cal-dot-memorable"></i> Memorable</span>
+        </div>
+
+        <!-- Selected Date Info & Add Memorable Date Panel -->
+        <div class="cal-selected-panel" id="cal-selected-panel">
+          <div class="cal-sel-header">
+            <span class="cal-sel-date-label" id="cal-sel-date-label">-- --- ----</span>
+            <span class="cal-sel-hijri" id="cal-sel-hijri">-- AH</span>
+          </div>
+          <div class="cal-sel-events" id="cal-sel-events"></div>
+          <div class="cal-mem-form">
+            <input type="text" id="mem-date-title" class="rem-input-text" placeholder="Mention memorable date (Birthday, Anniversary...)" maxlength="60">
+            <div class="cal-mem-row">
+              <select id="mem-date-category" class="rem-input-select" title="Category">
+                <option value="special">⭐ Special</option>
+                <option value="birthday">🎂 Birthday</option>
+                <option value="anniversary">💍 Anniversary</option>
+                <option value="islamic">🕌 Islamic</option>
+              </select>
+              <label class="cal-yearly-label" title="Repeat every year on this date">
+                <input type="checkbox" id="mem-date-yearly" checked> Yearly
+              </label>
+              <button class="btn-add-reminder" id="btn-add-mem-date" type="button">➕ SAVE</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Month Highlights (Indian Holidays, Islamic Occasions & Memorable Dates) -->
+        <div class="cal-month-highlights" id="cal-month-highlights"></div>
       </div>
 
       <!-- TAB 2: ALARMS & EVENTS -->
@@ -880,6 +913,6 @@
     </div>
   </div>
 
-  <script src="/static/js/hud.js?v=6.1"></script>
+  <script src="/static/js/hud.js?v=6.2"></script>
 </body>
 </html>

@@ -165,7 +165,7 @@ async def save_reminders_api(request: Request):
         patch = await request.json()
         current = load_reminders()
         if isinstance(patch, dict):
-            for key in ("prayer_times", "alarms", "custom_reminders", "settings", "history", "last_triggered_id"):
+            for key in ("prayer_times", "alarms", "memorable_dates", "custom_reminders", "settings", "history", "last_triggered_id"):
                 if key in patch:
                     current[key] = patch[key]
         ok = save_reminders(current)

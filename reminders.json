@@ -8,20 +8,20 @@
     },
     "dhuhr": {
       "name": "Dhuhr (ளுஹர்)",
-      "time": "13:00",
+      "time": "13:15",
       "enabled": true,
       "last_triggered": ""
     },
     "asr": {
       "name": "Asr (அஸர்)",
-      "time": "17:15",
+      "time": "16:40",
       "enabled": true,
       "last_triggered": "2026-12-03",
       "status": "accepted"
     },
     "maghrib": {
       "name": "Maghrib (மஃரிப்)",
-      "time": "18:30",
+      "time": "18:00",
       "enabled": true,
       "last_triggered": ""
     },
@@ -30,7 +30,7 @@
       "time": "20:30",
       "enabled": true,
       "last_triggered": "2026-10-30",
-      "snooze_until": "20:35"
+      "snooze_until": ""
     }
   },
   "custom_reminders": [
@@ -48,6 +48,11 @@
   "settings": {
     "voice_announce": true,
     "desktop_notification": true,
-    "snooze_minutes": 10
-  }
+    "snooze_minutes": 10,
+    "pre_prayer_minutes": 5,
+    "city": "Coimbatore",
+    "country": "India"
+  },
+  "alarms": [],
+  "last_triggered_id": ""
 }

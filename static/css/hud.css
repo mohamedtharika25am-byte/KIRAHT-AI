@@ -635,7 +635,9 @@ body.cyber-hud {
 
 .cal-day-cell {
   aspect-ratio: 1;
+  position: relative;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   font-family: var(--font-mono);
@@ -644,6 +646,59 @@ body.cyber-hud {
   cursor: pointer;
   color: var(--text-secondary);
   transition: all 0.15s ease;
+  gap: 2px;
+}
+
+.cal-day-num {
+  line-height: 1;
+}
+
+.cal-day-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 5px;
+}
+
+.cal-dot {
+  display: inline-block;
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+}
+
+.cal-dot-holiday {
+  background: #ffaa00;
+  box-shadow: 0 0 5px rgba(255, 170, 0, 0.85);
+}
+
+.cal-dot-islamic {
+  background: #00ff88;
+  box-shadow: 0 0 5px rgba(0, 255, 136, 0.85);
+}
+
+.cal-dot-memorable {
+  background: #e879f9;
+  box-shadow: 0 0 5px rgba(232, 121, 249, 0.85);
+}
+
+.cal-day-cell.sunday-cell:not(.today) {
+  color: #ff7b7b;
+}
+
+.cal-day-cell.has-holiday {
+  background: rgba(255, 170, 0, 0.09);
+  border: 1px solid rgba(255, 170, 0, 0.25);
+}
+
+.cal-day-cell.has-islamic {
+  background: rgba(0, 255, 136, 0.08);
+  border: 1px solid rgba(0, 255, 136, 0.28);
+}
+
+.cal-day-cell.has-memorable {
+  box-shadow: inset 0 0 0 1px rgba(232, 121, 249, 0.45);
 }
 
 .cal-day-cell:hover:not(.other-month) {
@@ -668,8 +723,165 @@ body.cyber-hud {
 
 .cal-day-cell.selected {
   background: rgba(0, 243, 255, 0.25);
-  border: 1px solid var(--accent-cyan);
+  border: 1.5px solid var(--accent-cyan);
   color: #ffffff;
+}
+
+.cal-legend-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  margin-top: 7px;
+  padding: 4px 6px;
+  background: rgba(2, 12, 28, 0.6);
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+.cal-leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cal-selected-panel {
+  margin-top: 8px;
+  background: rgba(2, 14, 32, 0.88);
+  border: 1px solid rgba(0, 243, 255, 0.24);
+  border-radius: 8px;
+  padding: 8px;
+}
+
+.cal-sel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.cal-sel-date-label {
+  font-family: var(--font-header);
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #00f3ff;
+}
+
+.cal-sel-hijri {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: #00ff88;
+  font-weight: 700;
+}
+
+.cal-sel-events {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.cal-event-badge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 4px 6px;
+  border-radius: 5px;
+}
+
+.cal-event-badge.holiday {
+  background: rgba(255, 170, 0, 0.14);
+  border: 1px solid rgba(255, 170, 0, 0.4);
+  color: #ffcc4d;
+}
+
+.cal-event-badge.islamic {
+  background: rgba(0, 255, 136, 0.12);
+  border: 1px solid rgba(0, 255, 136, 0.38);
+  color: #7dffbe;
+}
+
+.cal-event-badge.memorable {
+  background: rgba(232, 121, 249, 0.14);
+  border: 1px solid rgba(232, 121, 249, 0.42);
+  color: #f5b8ff;
+}
+
+.cal-event-badge.jumuah {
+  background: rgba(0, 243, 255, 0.08);
+  border: 1px solid rgba(0, 243, 255, 0.25);
+  color: #8be9fd;
+}
+
+.cal-mem-form {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cal-mem-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cal-yearly-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cal-month-highlights {
+  margin-top: 8px;
+  max-height: 115px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-right: 2px;
+}
+
+.cal-highlight-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: rgba(2, 12, 26, 0.72);
+  border: 1px solid rgba(0, 243, 255, 0.14);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.cal-highlight-row:hover {
+  border-color: rgba(0, 243, 255, 0.5);
+  background: rgba(0, 243, 255, 0.1);
+}
+
+.cal-hl-day {
+  min-width: 24px;
+  font-weight: 800;
+  color: #00f3ff;
+}
+
+.cal-hl-text {
+  flex: 1;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .calendar-card-footer {

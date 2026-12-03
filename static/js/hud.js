@@ -3747,6 +3747,364 @@
     'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER'
   ];
 
+  const HIJRI_MONTHS = [
+    '', 'Muharram', 'Safar', "Rabi' al-Awwal", "Rabi' al-Thani",
+    'Jumada al-Awwal', 'Jumada al-Thani', 'Rajab', "Sha'ban",
+    'Ramadan', 'Shawwal', "Dhul-Qi'dah", 'Dhul-Hijjah'
+  ];
+
+  const INDIAN_FIXED_HOLIDAYS = {
+    '01-01': [{ name: "New Year's Day", kind: 'holiday', icon: '🎉' }],
+    '01-14': [{ name: 'Bhogi / Makar Sankranti', kind: 'holiday', icon: '🌾' }],
+    '01-15': [{ name: 'Thai Pongal', kind: 'holiday', icon: '🍚' }],
+    '01-16': [{ name: 'Thiruvalluvar Day / Mattu Pongal', kind: 'holiday', icon: '🐂' }],
+    '01-26': [{ name: 'Republic Day', kind: 'holiday', icon: '🇮🇳' }],
+    '04-14': [{ name: 'Tamil New Year / Ambedkar Jayanti', kind: 'holiday', icon: '🪔' }],
+    '05-01': [{ name: 'May Day / Labour Day', kind: 'holiday', icon: '🛠️' }],
+    '08-15': [{ name: 'Independence Day', kind: 'holiday', icon: '🇮🇳' }],
+    '10-02': [{ name: 'Gandhi Jayanti', kind: 'holiday', icon: '🇮🇳' }],
+    '12-25': [{ name: 'Christmas Day', kind: 'holiday', icon: '🎄' }]
+  };
+
+  const INDIAN_VARIABLE_HOLIDAYS = {
+    // 2025
+    '2025-02-11': [{ name: 'Thaipusam', kind: 'holiday', icon: '🛕' }],
+    '2025-02-26': [{ name: 'Maha Shivaratri', kind: 'holiday', icon: '🕉️' }],
+    '2025-03-14': [{ name: 'Holi', kind: 'holiday', icon: '🎨' }],
+    '2025-03-31': [{ name: 'Eid-ul-Fitr (Ramzan)', kind: 'islamic', icon: '🕌' }],
+    '2025-04-18': [{ name: 'Good Friday', kind: 'holiday', icon: '✝️' }],
+    '2025-06-07': [{ name: 'Bakrid (Eid al-Adha)', kind: 'islamic', icon: '🕌' }],
+    '2025-07-06': [{ name: 'Muharram (Ashura)', kind: 'islamic', icon: '🕌' }],
+    '2025-08-27': [{ name: 'Vinayagar Chaturthi', kind: 'holiday', icon: '🐘' }],
+    '2025-09-05': [{ name: 'Milad-un-Nabi (Mawlid)', kind: 'islamic', icon: '🕌' }],
+    '2025-10-01': [{ name: 'Ayudha Pooja', kind: 'holiday', icon: '🪷' }],
+    '2025-10-02': [{ name: 'Vijayadashami (Dussehra)', kind: 'holiday', icon: '🏹' }],
+    '2025-10-20': [{ name: 'Deepavali (Diwali)', kind: 'holiday', icon: '🪔' }],
+    '2025-12-04': [{ name: 'Karthigai Deepam', kind: 'holiday', icon: '🪔' }],
+    // 2026
+    '2026-02-01': [{ name: 'Thaipusam', kind: 'holiday', icon: '🛕' }],
+    '2026-02-15': [{ name: 'Maha Shivaratri', kind: 'holiday', icon: '🕉️' }],
+    '2026-03-04': [{ name: 'Holi', kind: 'holiday', icon: '🎨' }],
+    '2026-03-19': [{ name: 'Ugadi / Telugu New Year', kind: 'holiday', icon: '🌼' }],
+    '2026-03-21': [{ name: 'Eid-ul-Fitr (Ramzan)', kind: 'islamic', icon: '🕌' }],
+    '2026-03-26': [{ name: 'Sri Rama Navami', kind: 'holiday', icon: '🛕' }],
+    '2026-03-31': [{ name: 'Mahavir Jayanti', kind: 'holiday', icon: '☸️' }],
+    '2026-04-03': [{ name: 'Good Friday', kind: 'holiday', icon: '✝️' }],
+    '2026-05-01': [{ name: 'Buddha Purnima', kind: 'holiday', icon: '☸️' }],
+    '2026-05-27': [{ name: 'Bakrid (Eid al-Adha)', kind: 'islamic', icon: '🕌' }],
+    '2026-06-26': [{ name: 'Muharram (Ashura)', kind: 'islamic', icon: '🕌' }],
+    '2026-08-26': [{ name: 'Milad-un-Nabi (Mawlid)', kind: 'islamic', icon: '🕌' }],
+    '2026-08-28': [{ name: 'Raksha Bandhan', kind: 'holiday', icon: '🧵' }],
+    '2026-09-04': [{ name: 'Krishna Jayanthi (Janmashtami)', kind: 'holiday', icon: '🦚' }],
+    '2026-09-14': [{ name: 'Vinayagar Chaturthi', kind: 'holiday', icon: '🐘' }],
+    '2026-10-19': [{ name: 'Ayudha Pooja (Saraswathi Pooja)', kind: 'holiday', icon: '🪷' }],
+    '2026-10-20': [{ name: 'Vijayadashami (Dussehra)', kind: 'holiday', icon: '🏹' }],
+    '2026-11-08': [{ name: 'Deepavali (Diwali)', kind: 'holiday', icon: '🪔' }],
+    '2026-11-24': [{ name: 'Karthigai Deepam / Guru Nanak Jayanti', kind: 'holiday', icon: '🪔' }],
+    // 2027
+    '2027-01-22': [{ name: 'Thaipusam', kind: 'holiday', icon: '🛕' }],
+    '2027-03-06': [{ name: 'Maha Shivaratri', kind: 'holiday', icon: '🕉️' }],
+    '2027-03-10': [{ name: 'Eid-ul-Fitr (Ramzan)', kind: 'islamic', icon: '🕌' }],
+    '2027-03-22': [{ name: 'Holi', kind: 'holiday', icon: '🎨' }],
+    '2027-03-26': [{ name: 'Good Friday', kind: 'holiday', icon: '✝️' }],
+    '2027-05-17': [{ name: 'Bakrid (Eid al-Adha)', kind: 'islamic', icon: '🕌' }],
+    '2027-06-16': [{ name: 'Muharram (Ashura)', kind: 'islamic', icon: '🕌' }],
+    '2027-08-15': [{ name: 'Milad-un-Nabi (Mawlid)', kind: 'islamic', icon: '🕌' }],
+    '2027-09-04': [{ name: 'Vinayagar Chaturthi', kind: 'holiday', icon: '🐘' }],
+    '2027-10-09': [{ name: 'Ayudha Pooja', kind: 'holiday', icon: '🪷' }],
+    '2027-10-10': [{ name: 'Vijayadashami (Dussehra)', kind: 'holiday', icon: '🏹' }],
+    '2027-10-29': [{ name: 'Deepavali (Diwali)', kind: 'holiday', icon: '🪔' }]
+  };
+
+  const ISLAMIC_HIJRI_OCCASIONS = {
+    '1-1': { name: 'Islamic New Year (1 Muharram)', icon: '🌙' },
+    '1-9': { name: "Tasu'a (9 Muharram)", icon: '🕌' },
+    '1-10': { name: 'Day of Ashura (10 Muharram)', icon: '🕌' },
+    '3-12': { name: 'Eid-e-Milad-un-Nabi (12 Rabi al-Awwal)', icon: '🕌' },
+    '7-27': { name: 'Shab-e-Miraj (27 Rajab)', icon: '✨' },
+    '8-15': { name: "Shab-e-Barat (15 Sha'ban)", icon: '🌙' },
+    '9-1': { name: '1st Ramadan — Fasting Begins (Roza)', icon: '🌙' },
+    '9-17': { name: 'Battle of Badr / Nuzul al-Quran', icon: '📖' },
+    '9-21': { name: 'Ramadan Odd Night (21st Night)', icon: '✨' },
+    '9-23': { name: 'Ramadan Odd Night (23rd Night)', icon: '✨' },
+    '9-25': { name: 'Ramadan Odd Night (25th Night)', icon: '✨' },
+    '9-27': { name: 'Laylatul Qadr / Shab-e-Qadr (27 Ramadan)', icon: '✨' },
+    '9-29': { name: 'Ramadan Odd Night (29th Night)', icon: '✨' },
+    '10-1': { name: 'Eid-ul-Fitr (1 Shawwal — Hijri)', icon: '🕌' },
+    '12-9': { name: 'Day of Arafah (9 Dhul-Hijjah)', icon: '🕋' },
+    '12-10': { name: 'Eid al-Adha / Bakrid (10 Dhul-Hijjah — Hijri)', icon: '🕌' }
+  };
+
+  let hijriNumFormatter = null;
+  try {
+    hijriNumFormatter = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura', {
+      day: 'numeric',
+      month: 'numeric',
+      year: 'numeric'
+    });
+  } catch (e) {}
+
+  function getHijriInfo(year, monthZeroIdx, day) {
+    if (!hijriNumFormatter) return null;
+    try {
+      const dObj = new Date(year, monthZeroIdx, day, 12, 0, 0);
+      const parts = hijriNumFormatter.formatToParts(dObj);
+      let hm = 0, hd = 0, hy = '';
+      parts.forEach(p => {
+        if (p.type === 'month') hm = parseInt(p.value, 10) || 0;
+        if (p.type === 'day') hd = parseInt(p.value, 10) || 0;
+        if (p.type === 'year') hy = p.value;
+      });
+      if (!hm || !hd) return null;
+      const mName = HIJRI_MONTHS[hm] || `Month ${hm}`;
+      return {
+        day: hd,
+        month: hm,
+        year: hy,
+        key: `${hm}-${hd}`,
+        label: `${hd} ${mName} ${hy} AH`
+      };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function toYMD(year, monthZeroIdx, day) {
+    return `${year}-${String(monthZeroIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
+
+  let selectedCalYMD = toYMD(new Date().getFullYear(), new Date().getMonth(), new Date().getDate());
+
+  const calSelDateLabel = document.getElementById('cal-sel-date-label');
+  const calSelHijri = document.getElementById('cal-sel-hijri');
+  const calSelEvents = document.getElementById('cal-sel-events');
+  const calMonthHighlights = document.getElementById('cal-month-highlights');
+  const memDateTitle = document.getElementById('mem-date-title');
+  const memDateCategory = document.getElementById('mem-date-category');
+  const memDateYearly = document.getElementById('mem-date-yearly');
+  const btnAddMemDate = document.getElementById('btn-add-mem-date');
+
+  const MEM_CAT_ICONS = {
+    birthday: '🎂',
+    anniversary: '💍',
+    islamic: '🕌',
+    special: '⭐'
+  };
+
+  function getEventsForDate(year, monthZeroIdx, day) {
+    const ymd = toYMD(year, monthZeroIdx, day);
+    const md = ymd.slice(5);
+    const holidays = [];
+    const islamic = [];
+    const memorable = [];
+
+    (INDIAN_FIXED_HOLIDAYS[md] || []).forEach(h => holidays.push({ ...h }));
+    (INDIAN_VARIABLE_HOLIDAYS[ymd] || []).forEach(h => {
+      if (h.kind === 'islamic') {
+        islamic.push({ ...h });
+      } else {
+        holidays.push({ ...h });
+      }
+    });
+
+    const hijri = getHijriInfo(year, monthZeroIdx, day);
+    if (hijri && ISLAMIC_HIJRI_OCCASIONS[hijri.key]) {
+      const occ = ISLAMIC_HIJRI_OCCASIONS[hijri.key];
+      const alreadySameIslamic = islamic.some(x =>
+        (occ.name.includes('Eid-ul-Fitr') && x.name.includes('Eid-ul-Fitr')) ||
+        (occ.name.includes('Bakrid') && x.name.includes('Bakrid')) ||
+        (occ.name.includes('Ashura') && x.name.includes('Ashura')) ||
+        (occ.name.includes('Milad') && x.name.includes('Milad'))
+      );
+      if (!alreadySameIslamic) {
+        islamic.push({ name: occ.name, kind: 'islamic', icon: occ.icon });
+      }
+    }
+
+    const memList = (activeRemindersData && Array.isArray(activeRemindersData.memorable_dates))
+      ? activeRemindersData.memorable_dates
+      : [];
+    memList.forEach(m => {
+      if (!m || !m.date) return;
+      const matches = m.yearly ? m.date.slice(5) === md : m.date === ymd;
+      if (matches) {
+        memorable.push({
+          ...m,
+          icon: MEM_CAT_ICONS[m.category] || '⭐'
+        });
+      }
+    });
+
+    const dow = new Date(year, monthZeroIdx, day).getDay();
+    return { ymd, hijri, holidays, islamic, memorable, isSunday: dow === 0, isFriday: dow === 5 };
+  }
+
+  function renderSelectedDayPanel(year, monthZeroIdx, day) {
+    const info = getEventsForDate(year, monthZeroIdx, day);
+    selectedCalYMD = info.ymd;
+
+    const dObj = new Date(year, monthZeroIdx, day);
+    const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    if (calSelDateLabel) {
+      calSelDateLabel.textContent = `${days[dObj.getDay()]}, ${String(day).padStart(2, '0')} ${months[monthZeroIdx]} ${year}`;
+    }
+    if (calSelHijri) {
+      calSelHijri.textContent = info.hijri ? `🌙 ${info.hijri.label}` : '';
+    }
+    if (!calSelEvents) return;
+    calSelEvents.innerHTML = '';
+
+    info.holidays.forEach(h => {
+      const b = document.createElement('div');
+      b.className = 'cal-event-badge holiday';
+      b.innerHTML = `<span>${h.icon || '🇮🇳'} ${escapeHtml(h.name)}</span>`;
+      calSelEvents.appendChild(b);
+    });
+
+    info.islamic.forEach(isl => {
+      const b = document.createElement('div');
+      b.className = 'cal-event-badge islamic';
+      b.innerHTML = `<span>${isl.icon || '🕌'} ${escapeHtml(isl.name)}</span>`;
+      calSelEvents.appendChild(b);
+    });
+
+    info.memorable.forEach(mem => {
+      const b = document.createElement('div');
+      b.className = 'cal-event-badge memorable';
+      const yrTag = mem.yearly ? ' (Yearly)' : '';
+      b.innerHTML = `
+        <span>${mem.icon} ${escapeHtml(mem.title)}${yrTag}</span>
+        <button class="btn-del-reminder" title="Delete memorable date" type="button">✕</button>
+      `;
+      const delBtn = b.querySelector('.btn-del-reminder');
+      if (delBtn) {
+        delBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          deleteMemorableDate(mem.id);
+        });
+      }
+      calSelEvents.appendChild(b);
+    });
+
+    if (info.isFriday) {
+      const jb = document.createElement('div');
+      jb.className = 'cal-event-badge jumuah';
+      jb.innerHTML = `<span>🕌 Jumu'ah Mubarak (Friday Prayer)</span>`;
+      calSelEvents.appendChild(jb);
+    } else if (info.holidays.length === 0 && info.islamic.length === 0 && info.memorable.length === 0) {
+      const emptyEl = document.createElement('div');
+      emptyEl.style.cssText = 'font-size:10px; color:var(--text-muted); padding:2px 0;';
+      emptyEl.textContent = info.isSunday ? '☀️ Sunday (Weekly Holiday) — Mention a memorable date below.' : 'No holidays on this date — mention a memorable date below.';
+      calSelEvents.appendChild(emptyEl);
+    }
+  }
+
+  function renderMonthHighlights(year, monthZeroIdx, daysInMonth) {
+    if (!calMonthHighlights) return;
+    calMonthHighlights.innerHTML = '';
+
+    const items = [];
+    for (let day = 1; day <= daysInMonth; day++) {
+      const info = getEventsForDate(year, monthZeroIdx, day);
+      info.holidays.forEach(h => items.push({ day, ymd: info.ymd, icon: h.icon || '🇮🇳', text: h.name, kind: 'holiday' }));
+      info.islamic.forEach(isl => items.push({ day, ymd: info.ymd, icon: isl.icon || '🕌', text: isl.name, kind: 'islamic' }));
+      info.memorable.forEach(m => items.push({ day, ymd: info.ymd, icon: m.icon || '⭐', text: m.title, kind: 'memorable' }));
+    }
+
+    if (items.length === 0) {
+      calMonthHighlights.innerHTML = '<div style="font-size:10px; color:var(--text-muted); text-align:center; padding:4px 0;">No listed holidays or memorable dates this month.</div>';
+      return;
+    }
+
+    items.forEach(it => {
+      const row = document.createElement('div');
+      row.className = 'cal-highlight-row';
+      row.innerHTML = `
+        <span class="cal-hl-day">${String(it.day).padStart(2, '0')}</span>
+        <span>${it.icon}</span>
+        <span class="cal-hl-text" title="${escapeHtml(it.text)}">${escapeHtml(it.text)}</span>
+      `;
+      row.addEventListener('click', function (e) {
+        e.stopPropagation();
+        selectedCalYMD = it.ymd;
+        renderCalendar(year, monthZeroIdx);
+      });
+      calMonthHighlights.appendChild(row);
+    });
+  }
+
+  async function addMemorableDate() {
+    if (!memDateTitle) return;
+    const title = memDateTitle.value.trim();
+    if (!title) return;
+    const category = (memDateCategory && memDateCategory.value) || 'special';
+    const yearly = memDateYearly ? Boolean(memDateYearly.checked) : true;
+    const targetDate = selectedCalYMD || toYMD(calViewYear, calViewMonth, new Date().getDate());
+
+    try {
+      const curList = (activeRemindersData && Array.isArray(activeRemindersData.memorable_dates))
+        ? [...activeRemindersData.memorable_dates]
+        : [];
+      curList.push({
+        id: `mem_${Date.now()}`,
+        date: targetDate,
+        title: title,
+        category: category,
+        yearly: yearly
+      });
+      const resp = await fetch('/api/reminders/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ memorable_dates: curList })
+      });
+      if (resp.ok) {
+        const res = await resp.json();
+        activeRemindersData = (res && res.data) ? res.data : { ...(activeRemindersData || {}), memorable_dates: curList };
+        memDateTitle.value = '';
+        renderCalendar(calViewYear, calViewMonth);
+        logActivity('System', 'Memorable Date', `${title} on ${targetDate}`);
+      }
+    } catch (err) {
+      console.warn('[HUD] Failed saving memorable date:', err);
+    }
+  }
+
+  async function deleteMemorableDate(memId) {
+    if (!activeRemindersData || !Array.isArray(activeRemindersData.memorable_dates)) return;
+    const updated = activeRemindersData.memorable_dates.filter(m => m.id !== memId);
+    try {
+      const resp = await fetch('/api/reminders/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ memorable_dates: updated })
+      });
+      if (resp.ok) {
+        const res = await resp.json();
+        activeRemindersData = (res && res.data) ? res.data : { ...activeRemindersData, memorable_dates: updated };
+        renderCalendar(calViewYear, calViewMonth);
+      }
+    } catch (err) {
+      console.warn('[HUD] Failed deleting memorable date:', err);
+    }
+  }
+
+  if (memDateTitle) {
+    memDateTitle.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addMemorableDate();
+      }
+    });
+  }
+
+  if (btnAddMemDate) {
+    btnAddMemDate.addEventListener('click', function (e) {
+      e.stopPropagation();
+      addMemorableDate();
+    });
+  }
+
   function renderCalendar(year, month) {
     if (!calDaysGrid || !calMonthTitle) return;
 
@@ -3779,18 +4137,46 @@
       calDaysGrid.appendChild(cell);
     }
 
+    let selDayToRender = isCurrentMonth ? todayDate : 1;
+
     // Current month days
     for (let day = 1; day <= daysInMonth; day++) {
+      const info = getEventsForDate(year, month, day);
+      if (info.ymd === selectedCalYMD) {
+        selDayToRender = day;
+      }
+
       const cell = document.createElement('div');
       cell.className = 'cal-day-cell';
-      if (isCurrentMonth && day === todayDate) {
-        cell.classList.add('today');
-        cell.title = 'Today';
+      if (info.isSunday) cell.classList.add('sunday-cell');
+      if (info.holidays.length > 0) cell.classList.add('has-holiday');
+      if (info.islamic.length > 0) cell.classList.add('has-islamic');
+      if (info.memorable.length > 0) cell.classList.add('has-memorable');
+      if (isCurrentMonth && day === todayDate) cell.classList.add('today');
+      if (info.ymd === selectedCalYMD) cell.classList.add('selected');
+
+      const tooltipParts = [];
+      if (info.hijri) tooltipParts.push(info.hijri.label);
+      info.holidays.forEach(h => tooltipParts.push(`${h.icon || ''} ${h.name}`.trim()));
+      info.islamic.forEach(isl => tooltipParts.push(`${isl.icon || ''} ${isl.name}`.trim()));
+      info.memorable.forEach(m => tooltipParts.push(`${m.icon || ''} ${m.title}`.trim()));
+      if (tooltipParts.length > 0) {
+        cell.title = tooltipParts.join(' | ');
       }
-      cell.textContent = day;
-      cell.addEventListener('click', function () {
+
+      const dotsHtml = [
+        info.holidays.length > 0 ? '<i class="cal-dot cal-dot-holiday"></i>' : '',
+        info.islamic.length > 0 ? '<i class="cal-dot cal-dot-islamic"></i>' : '',
+        info.memorable.length > 0 ? '<i class="cal-dot cal-dot-memorable"></i>' : ''
+      ].join('');
+
+      cell.innerHTML = `<span class="cal-day-num">${day}</span><span class="cal-day-dots">${dotsHtml}</span>`;
+
+      cell.addEventListener('click', function (e) {
+        e.stopPropagation();
         calDaysGrid.querySelectorAll('.cal-day-cell').forEach(c => c.classList.remove('selected'));
         cell.classList.add('selected');
+        renderSelectedDayPanel(year, month, day);
       });
       calDaysGrid.appendChild(cell);
     }
@@ -3805,6 +4191,9 @@
       cell.textContent = d;
       calDaysGrid.appendChild(cell);
     }
+
+    renderSelectedDayPanel(year, month, selDayToRender);
+    renderMonthHighlights(year, month, daysInMonth);
   }
 
   function positionCalendarPopup() {
@@ -3911,8 +4300,10 @@
   if (calBtnToday) {
     calBtnToday.addEventListener('click', function (e) {
       e.stopPropagation();
-      calViewYear = new Date().getFullYear();
-      calViewMonth = new Date().getMonth();
+      const t = new Date();
+      calViewYear = t.getFullYear();
+      calViewMonth = t.getMonth();
+      selectedCalYMD = toYMD(calViewYear, calViewMonth, t.getDate());
       renderCalendar(calViewYear, calViewMonth);
     });
   }
@@ -3984,6 +4375,7 @@
       renderAlarms(data.alarms || []);
       renderPrayerTimes(data.prayer_times || {}, data.settings || {});
       renderCustomReminders(data.custom_reminders || []);
+      renderCalendar(calViewYear, calViewMonth);
     } catch (err) {
       console.warn('[HUD] Failed loading reminders:', err);
     }
