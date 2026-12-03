@@ -948,27 +948,88 @@ def close_app(app_name: str, call_me: str = "Sir") -> str:
     return f"{call_me}, no active process found for {clean_name.title()}."
 
 
+def _open_url_visible(url: str) -> str:
+    """
+    Opens a URL in the user's Windows default browser visibly and brings it to the foreground.
+    Works reliably even when called from a detached background Web HUD server process.
+    """
+    import winreg
+    browser_exes = {
+        "brave": [
+            r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+            r"C:\Program Files (x86)\BraveSoftware\Brave-Browser\Application\brave.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe"),
+        ],
+        "chrome": [
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+        ],
+        "edge": [
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        ],
+    }
+
+    preferred_browser = ""
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
+        ) as key:
+            prog_id, _ = winreg.QueryValueEx(key, "ProgId")
+            pl = str(prog_id).lower()
+            if "brave" in pl:
+                preferred_browser = "brave"
+            elif "chrome" in pl:
+                preferred_browser = "chrome"
+            elif "edge" in pl:
+                preferred_browser = "edge"
+    except Exception:
+        pass
+
+    if preferred_browser:
+        for exe in browser_exes.get(preferred_browser, []):
+            if os.path.exists(exe):
+                try:
+                    subprocess.Popen([exe, url])
+                    try:
+                        switch_to_app_window(preferred_browser, call_me="Sir")
+                    except Exception:
+                        pass
+                    return preferred_browser
+                except Exception:
+                    pass
+
+    try:
+        os.startfile(url)
+    except Exception:
+        webbrowser.open(url)
+    return preferred_browser or "browser"
+
+
 def open_web(site_name: str, search_query: str = "", call_me: str = "Sir") -> str:
     """
     Opens web services or performs direct searches on YouTube/Google.
     """
     clean_site = site_name.lower().strip()
+    set_last_app(clean_site)
 
     if clean_site == "youtube" and search_query:
         encoded = urllib.parse.quote(search_query)
-        webbrowser.open(f"https://www.youtube.com/results?search_query={encoded}")
+        _open_url_visible(f"https://www.youtube.com/results?search_query={encoded}")
         return f"{call_me}, opened YouTube search for '{search_query}'."
 
     if clean_site == "google" and search_query:
         encoded = urllib.parse.quote(search_query)
-        webbrowser.open(f"https://www.google.com/search?q={encoded}")
+        _open_url_visible(f"https://www.google.com/search?q={encoded}")
         return f"{call_me}, opened Google search for '{search_query}'."
 
     url = WEB_SITES.get(clean_site)
     if not url:
         url = f"https://{clean_site}.com" if "." not in clean_site else f"https://{clean_site}"
 
-    webbrowser.open(url)
+    _open_url_visible(url)
     return f"{call_me}, opening {clean_site.title()} in your browser."
 
 
@@ -2366,9 +2427,9 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
         if app_info or primary_app in ("whatsapp", "chrome", "notepad", "spotify", "vscode", "vs code", "calculator", "word", "excel", "edge"):
             launched, msg = launch_desktop_app(primary_app, call_me=call_me)
     # 22.2 Browser-Specific Open Commands (Chrome, Brave, Edge, Web)
-    # e.g. "opwn in chrome", "open in chrome", "open that in brave", "open in web", "in chrome", "in brave"
+    # e.g. "opwn in chrome", "open in chrome", "then open it in brave", "open that in brave", "open in web"
     browser_only_match = re.search(
-        r"^(?:please\s+)?(?:open|launch|start|opwn)?\s*(?:it|that|this|the app)?\s*in\s+(chrome|google chrome|brave|brave browser|edge|web|browser|default browser)$",
+        r"^(?:(?:please|then|now|just|also|okay|ok)\s+)*(?:open|launch|start|opwn)?\s*(?:it|that|this|the app)?\s*in\s+(chrome|google chrome|brave|brave browser|edge|web|browser|default browser)$",
         cleaned, re.IGNORECASE
     )
     if browser_only_match:
@@ -2377,9 +2438,9 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
         last = get_last_app()
         return open_in_target_browser(last, b_type, call_me=call_me)
 
-    # e.g. "open pintrest in chrome", "open pinterest in brave", "open youtube in web"
+    # e.g. "open pintrest in chrome", "open pinterest in brave", "then open youtube in web"
     target_in_browser = re.search(
-        r"^(?:please\s+)?(?:open|launch|start|opwn)\s+(.+?)\s+in\s+(chrome|google chrome|brave|brave browser|edge|web|browser|default browser)$",
+        r"^(?:(?:please|then|now|just|also|okay|ok)\s+)*(?:open|launch|start|opwn)\s+(.+?)\s+in\s+(chrome|google chrome|brave|brave browser|edge|web|browser|default browser)$",
         cleaned, re.IGNORECASE
     )
     if target_in_browser:

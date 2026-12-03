@@ -39,6 +39,22 @@
   let activeVoiceLang = localStorage.getItem('kiraht_voice_lang') || 'auto';
   let isSfxEnabled = localStorage.getItem('kiraht_sfx_enabled') !== 'false';
   let replyFaahPlayedForTurn = false;
+  let isAssistantSpeakingNow = false;
+  let lastAssistantSpokenClean = '';
+  let lastAssistantSpokenAt = 0;
+
+  function isLikelySelfEcho(spokenText) {
+    if (!spokenText || !lastAssistantSpokenClean) return false;
+    if (Date.now() - lastAssistantSpokenAt > 20000) return false;
+    const s = spokenText.toLowerCase().replace(/[^a-z0-9\u0B80-\u0BFF\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    const a = lastAssistantSpokenClean.toLowerCase().replace(/[^a-z0-9\u0B80-\u0BFF\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!s || !a || s.length < 4) return false;
+    if (a.includes(s) && s.length >= 6) return true;
+    const sWords = s.split(' ');
+    const aSet = new Set(a.split(' '));
+    const overlap = sWords.filter(w => aSet.has(w)).length;
+    return sWords.length >= 3 && (overlap / sWords.length) >= 0.75;
+  }
 
   // DOM Elements - Core & Navigation
   const chatViewport = document.getElementById('chat-viewport');
@@ -2490,6 +2506,17 @@
     if (!text) return;
     const clean = cleanTextForSpeech(text);
     if (!clean) return;
+    isAssistantSpeakingNow = true;
+    lastAssistantSpokenClean = clean;
+    lastAssistantSpokenAt = Date.now();
+    if (isListening || isOfflineRecording) {
+      stopMicListening();
+    }
+    const estMs = Math.min(12000, Math.max(2500, clean.length * 75));
+    setTimeout(function () {
+      isAssistantSpeakingNow = false;
+      lastAssistantSpokenAt = Date.now();
+    }, estMs);
     fetch('/api/voice/speak', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2500,6 +2527,14 @@
   function speakAloud(text) {
     const clean = cleanTextForSpeech(text);
     if (!clean) return;
+
+    isAssistantSpeakingNow = true;
+    lastAssistantSpokenClean = clean;
+    lastAssistantSpokenAt = Date.now();
+    // Pause/stop microphone immediately so KIRAHT never hears & executes its own spoken reply
+    if (isListening || isOfflineRecording) {
+      stopMicListening();
+    }
 
     if (!window.speechSynthesis) {
       speakViaBackend(clean);
@@ -2532,6 +2567,11 @@
         }
 
         utterance.onstart = function () {
+          isAssistantSpeakingNow = true;
+          lastAssistantSpokenAt = Date.now();
+          if (isListening || isOfflineRecording) {
+            stopMicListening();
+          }
           if (equalizerBars) equalizerBars.classList.add('speaking');
           startSpeakingModulation();
           setVoicePipelineState('speaking', 'KIRAHT AUDIO TRANSMISSION ACTIVE');
@@ -2547,6 +2587,8 @@
         };
 
         utterance.onend = function () {
+          isAssistantSpeakingNow = false;
+          lastAssistantSpokenAt = Date.now();
           if (synthKeepAlive) {
             clearInterval(synthKeepAlive);
             synthKeepAlive = null;
@@ -2559,20 +2601,22 @@
             kirahtSpeechStatus.className = 'speech-live-tag';
           }
 
-          // Hands-free conversational loop:
+          // Hands-free conversational loop (wait 1.1s for speaker echo decay before arming mic):
           if (isVoiceModeEnabled && !isGenerating) {
             setVoicePipelineState('listening', 'CONTINUOUS LISTENING ARMED');
             setTimeout(function () {
-              if (!isListening) {
+              if (!isListening && !isAssistantSpeakingNow && isVoiceModeEnabled) {
                 startMicListening();
               }
-            }, 450);
+            }, 1100);
           } else {
             setVoicePipelineState('idle', 'SYSTEM IDLE & READY');
           }
         };
 
         utterance.onerror = function (event) {
+          isAssistantSpeakingNow = false;
+          lastAssistantSpokenAt = Date.now();
           if (synthKeepAlive) {
             clearInterval(synthKeepAlive);
             synthKeepAlive = null;
@@ -2713,7 +2757,7 @@
   }
 
   async function startOfflineMicRecording(overrideDeviceId = null) {
-    if (isStartingMic || isOfflineRecording) return;
+    if (isStartingMic || isOfflineRecording || isAssistantSpeakingNow) return;
     isStartingMic = true;
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -2833,10 +2877,10 @@
           if (reactorEpicenter) {
             reactorEpicenter.style.transform = 'translate(-50%, -50%) scale(1)';
           }
-          // Auto-transcribe after user pauses speaking for 1.4 seconds
+          // Auto-transcribe after user pauses speaking for 0.95 seconds
           const sr = offlineAudioContext ? offlineAudioContext.sampleRate : 16000;
           const durationSec = (offlineAudioChunks.length * 4096) / sr;
-          if (hasDetectedSpeech && durationSec > 1.0 && Date.now() - lastAudioVolumeTime > 1400) {
+          if (hasDetectedSpeech && durationSec > 0.85 && Date.now() - lastAudioVolumeTime > 950) {
             stopOfflineMicRecording(true);
           }
         }
@@ -2974,6 +3018,15 @@
 
       if (data.status === 'success' && data.text && data.text.trim()) {
         const spoken = data.text.trim();
+        if (isLikelySelfEcho(spoken)) {
+          logActivity('Voice', 'Echo Filtered', `Ignored KIRAHT TTS echo: "${spoken}"`);
+          setVoicePipelineState('idle', 'SYSTEM IDLE & READY');
+          if (userSpeechStatus) {
+            userSpeechStatus.textContent = 'READY';
+            userSpeechStatus.className = 'speech-live-tag';
+          }
+          return;
+        }
         logActivity('User', 'Voice Transcribed', `[${data.language || activeVoiceLang}] ${spoken}`);
 
         if (voiceUserText) voiceUserText.textContent = `"${spoken}"`;
@@ -3060,6 +3113,10 @@
 
       const spoken = (final || interim).trim();
       if (!spoken) return;
+      if (isLikelySelfEcho(spoken)) {
+        logActivity('Voice', 'Echo Filtered', `Ignored KIRAHT TTS echo: "${spoken}"`);
+        return;
+      }
 
       isVoiceTriggered = true;
 

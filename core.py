@@ -1762,16 +1762,10 @@ async def process_user_message_stream(
 
         yield {"type": "status", "state": "USING TOOL", "detail": f"Using {source_lbl}"}
         yield {"type": "activity", "actor": "Tool", "action": f"Executed ({source_lbl})", "detail": result[:120]}
-        await asyncio.sleep(0.05)
         yield {"type": "activity", "actor": "System", "action": "Executed", "detail": result[:120]}
 
         yield {"type": "status", "state": "RESPONDING", "detail": "Sending response"}
-        # Stream result in pleasant token chunks
-        words = result.split(" ")
-        for i, word in enumerate(words):
-            chunk = word if i == len(words) - 1 else word + " "
-            yield {"type": "chunk", "text": chunk}
-            await asyncio.sleep(0.01)
+        yield {"type": "chunk", "text": result}
 
         # Save to chat history
         add_chat_history_message("assistant", result, meta=tool_meta)

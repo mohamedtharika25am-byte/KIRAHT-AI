@@ -644,7 +644,7 @@ def get_wifi_status(call_me: str = "Sir") -> str:
     Checks active Wi-Fi connection state, SSID, and signal quality.
     """
     try:
-        res = subprocess.run(["netsh", "wlan", "show", "interfaces"], capture_output=True, text=True, timeout=5)
+        res = subprocess.run(["netsh", "wlan", "show", "interfaces"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
         if res.returncode != 0:
             return f"{call_me}, unable to retrieve Wi-Fi status."
 
@@ -670,7 +670,7 @@ def check_ping(host: str = "8.8.8.8", call_me: str = "Sir") -> str:
     Tests network latency to a target host or gateway (default Google DNS).
     """
     try:
-        res = subprocess.run(["ping", "-n", "2", "-w", "1000", host], capture_output=True, text=True, timeout=5)
+        res = subprocess.run(["ping", "-n", "2", "-w", "1000", host], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
         out = res.stdout
         avg_match = re.search(r"Average\s*=\s*(\d+ms)", out, re.IGNORECASE)
         if avg_match:
