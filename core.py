@@ -1760,6 +1760,26 @@ async def process_user_message_stream(
             if m:
                 tool_meta["screenshot_url"] = f"/screenshots/{m.group(1)}"
 
+        if isinstance(result, str) and result.startswith("__TIMER__:"):
+            parts = result.split(":", 2)
+            try:
+                secs = max(1, int(parts[1]))
+            except (ValueError, IndexError):
+                secs = 60
+            label = parts[2].strip() if len(parts) > 2 and parts[2].strip() else "Timer"
+            mins, rem_s = divmod(secs, 60)
+            hrs, mins = divmod(mins, 60)
+            disp_parts = []
+            if hrs:
+                disp_parts.append(f"{hrs}h")
+            if mins:
+                disp_parts.append(f"{mins}m")
+            if rem_s or not disp_parts:
+                disp_parts.append(f"{rem_s}s")
+            disp = " ".join(disp_parts)
+            yield {"type": "timer_start", "seconds": secs, "label": label}
+            result = f"{call_me}, countdown timer '{label}' started for {disp}."
+
         yield {"type": "status", "state": "USING TOOL", "detail": f"Using {source_lbl}"}
         yield {"type": "activity", "actor": "Tool", "action": f"Executed ({source_lbl})", "detail": result[:120]}
         yield {"type": "activity", "actor": "System", "action": "Executed", "detail": result[:120]}

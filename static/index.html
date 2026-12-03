@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&family=Inter:wght@300;400;500;600&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/hud.css?v=5.6">
+  <link rel="stylesheet" href="/static/css/hud.css?v=5.7">
   <link rel="icon" type="image/png" href="/static/img/kiraht_ai_logo.png?v=4.0">
   <link rel="preload" as="image" href="/static/img/user_avatar.jpg">
   <style>
@@ -104,11 +104,13 @@
 
           <span class="pill-divider-dot">◆</span>
 
-          <!-- Module 2: Live Time with ⏱️ Stopwatch Emoji -->
-          <div class="pill-segment pill-time-segment" title="Current Local Time">
+          <!-- Module 2: Live Time & Alarm/Timer Quick Trigger -->
+          <button class="pill-time-btn" id="btn-toggle-time-alarm" title="Click to manage Alarms, Timers & Stopwatch" type="button">
             <span class="pill-segment-icon">⏱️</span>
             <span class="hud-clock" id="hud-clock">--:--:-- --</span>
-          </div>
+            <span class="hud-timer-badge" id="hud-timer-badge" style="display: none;"></span>
+            <span class="pill-cal-arrow" id="pill-time-arrow">▾</span>
+          </button>
 
           <span class="pill-divider-dot">◆</span>
 
@@ -121,15 +123,21 @@
       </div>
     </header>
 
-    <!-- Micro Tactical Dropdown Calendar & Reminders/Prayer Popup (High Stack Layer) -->
+    <!-- Micro Tactical Dropdown Calendar, Alarms, Timers & Prayer Popup (High Stack Layer) -->
     <div class="hud-calendar-popup" id="hud-calendar-popup" style="display: none;">
       <!-- Popup Header Tabs -->
-      <div class="hud-popup-tab-bar">
+      <div class="hud-popup-tab-bar hud-popup-tabs-4">
         <button class="popup-tab-btn active" id="tab-btn-calendar" type="button">
-          <span>📅</span> CALENDAR
+          <span>📅</span> CAL
+        </button>
+        <button class="popup-tab-btn" id="tab-btn-alarms" type="button">
+          <span>⏰</span> ALARMS
+        </button>
+        <button class="popup-tab-btn" id="tab-btn-timer" type="button">
+          <span>⏳</span> TIMER
         </button>
         <button class="popup-tab-btn" id="tab-btn-reminders" type="button">
-          <span>🕌</span> PRAYER & REMINDERS
+          <span>🕌</span> PRAYER
         </button>
       </div>
 
@@ -154,25 +162,33 @@
         </div>
       </div>
 
-      <!-- TAB 2: 5 PRAYER TIMES & REMINDERS VIEW -->
-      <div class="popup-tab-content" id="tab-content-reminders">
-        <!-- 5 Prayer Times Section -->
+      <!-- TAB 2: ALARMS & EVENTS -->
+      <div class="popup-tab-content" id="tab-content-alarms">
         <div class="reminders-section">
           <div class="reminders-section-title">
-            <span>🕌</span> 5 DAILY PRAYER TIMES
+            <span>⏰</span> RECURRING &amp; ONE-TIME ALARMS
           </div>
-          <div class="prayer-times-list" id="prayer-times-list">
-            <!-- Dynamic prayer rows -->
+          <div class="alarms-list" id="alarms-list">
+            <!-- Dynamic alarm rows -->
           </div>
-          <button class="btn-save-prayers" id="btn-save-prayers" type="button">
-            💾 SAVE PRAYER SCHEDULE
-          </button>
+          <div class="add-reminder-form">
+            <input type="text" id="new-alarm-title" class="rem-input-text" placeholder="Alarm label (e.g. Wake Up, Standup)..." maxlength="60">
+            <div class="add-rem-row">
+              <input type="time" id="new-alarm-time" class="rem-input-time" value="07:00">
+              <select id="new-alarm-repeat" class="rem-input-select" title="Repeat rule">
+                <option value="daily">Daily</option>
+                <option value="once">Once</option>
+                <option value="weekdays">Weekdays</option>
+                <option value="weekends">Weekends</option>
+              </select>
+              <button class="btn-add-reminder" id="btn-add-alarm" type="button">➕ SET</button>
+            </div>
+          </div>
         </div>
 
-        <!-- Custom Events & Reminders Section -->
         <div class="reminders-section custom-reminders-section">
           <div class="reminders-section-title">
-            <span>⏰</span> UPCOMING REMINDERS & EVENTS
+            <span>📌</span> CUSTOM REMINDERS &amp; EVENTS
           </div>
           <div class="custom-reminders-list" id="custom-reminders-list">
             <!-- Dynamic custom reminders list -->
@@ -184,6 +200,78 @@
               <button class="btn-add-reminder" id="btn-add-reminder" type="button">➕ ADD EVENT</button>
             </div>
           </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: COUNTDOWN TIMER, POMODORO & STOPWATCH -->
+      <div class="popup-tab-content" id="tab-content-timer">
+        <div class="reminders-section">
+          <div class="reminders-section-title">
+            <span>⏳</span> COUNTDOWN TIMER &amp; POMODORO
+          </div>
+          <div class="timer-display-box">
+            <div class="timer-label-tag" id="popup-timer-label">READY</div>
+            <div class="timer-big-digits" id="popup-timer-display">00:00</div>
+          </div>
+          <div class="timer-presets-row">
+            <button class="timer-preset-btn" data-mins="5" data-label="Quick 5m" type="button">5m</button>
+            <button class="timer-preset-btn" data-mins="15" data-label="Break 15m" type="button">15m</button>
+            <button class="timer-preset-btn" data-mins="25" data-label="Pomodoro 25m" type="button">🍅 25m</button>
+            <button class="timer-preset-btn" data-mins="45" data-label="Deep Work 45m" type="button">45m</button>
+          </div>
+          <div class="timer-custom-row">
+            <input type="number" id="custom-timer-mins" class="timer-num-input" min="0" max="999" value="10" placeholder="Min" title="Minutes">
+            <span class="timer-colon">:</span>
+            <input type="number" id="custom-timer-secs" class="timer-num-input" min="0" max="59" value="0" placeholder="Sec" title="Seconds">
+            <input type="text" id="custom-timer-label" class="rem-input-text timer-label-input" placeholder="Label (optional)" maxlength="30">
+            <button class="btn-add-reminder" id="btn-start-custom-timer" type="button">▶ START</button>
+          </div>
+          <div class="timer-ctrl-row">
+            <button class="timer-ctrl-btn" id="btn-timer-pause" type="button" disabled>⏸ PAUSE</button>
+            <button class="timer-ctrl-btn danger" id="btn-timer-reset" type="button">↺ RESET</button>
+          </div>
+        </div>
+
+        <div class="reminders-section custom-reminders-section">
+          <div class="reminders-section-title">
+            <span>⏱️</span> TACTICAL STOPWATCH
+          </div>
+          <div class="stopwatch-display-row">
+            <span class="stopwatch-digits" id="popup-stopwatch-display">00:00.0</span>
+            <div class="stopwatch-btns">
+              <button class="timer-ctrl-btn" id="btn-sw-toggle" type="button">▶ START</button>
+              <button class="timer-ctrl-btn" id="btn-sw-lap" type="button" disabled>🏁 LAP</button>
+              <button class="timer-ctrl-btn danger" id="btn-sw-reset" type="button">↺</button>
+            </div>
+          </div>
+          <div class="stopwatch-laps" id="stopwatch-laps"></div>
+        </div>
+      </div>
+
+      <!-- TAB 4: 5 PRAYER TIMES VIEW -->
+      <div class="popup-tab-content" id="tab-content-reminders">
+        <div class="reminders-section">
+          <div class="reminders-section-title prayer-title-row">
+            <span><span>🕌</span> 5 DAILY PRAYER TIMES</span>
+            <button class="btn-sync-prayers" id="btn-sync-prayers" type="button" title="Auto-sync Coimbatore prayer times from AlAdhan">
+              🔄 AUTO-SYNC
+            </button>
+          </div>
+          <div class="prayer-times-list" id="prayer-times-list">
+            <!-- Dynamic prayer rows -->
+          </div>
+          <div class="prayer-settings-row">
+            <label for="prayer-pre-alert" class="prayer-pre-label">Pre-Alert:</label>
+            <select id="prayer-pre-alert" class="rem-input-select">
+              <option value="0">At prayer time</option>
+              <option value="5">5 mins before</option>
+              <option value="10">10 mins before</option>
+              <option value="15">15 mins before</option>
+            </select>
+          </div>
+          <button class="btn-save-prayers" id="btn-save-prayers" type="button">
+            💾 SAVE PRAYER SCHEDULE
+          </button>
         </div>
       </div>
     </div>
@@ -778,6 +866,20 @@
     </div>
   </div>
 
-  <script src="/static/js/hud.js?v=6.0"></script>
+  <!-- Floating Active Alarm / Timer Ring Overlay (Works even in Fullscreen / Voice Mode) -->
+  <div class="alarm-ring-overlay" id="alarm-ring-overlay" style="display: none;">
+    <div class="alarm-ring-icon" id="alarm-ring-icon">⏰</div>
+    <div class="alarm-ring-info">
+      <div class="alarm-ring-title" id="alarm-ring-title">ALARM TRIGGERED</div>
+      <div class="alarm-ring-msg" id="alarm-ring-msg">Time reached, Sir.</div>
+    </div>
+    <div class="alarm-ring-actions">
+      <button class="btn-alarm-overlay btn-alarm-stop" id="btn-alarm-ring-stop" type="button">🛑 STOP</button>
+      <button class="btn-alarm-overlay btn-alarm-snooze" id="btn-alarm-ring-snooze5" type="button">💤 5m</button>
+      <button class="btn-alarm-overlay btn-alarm-snooze" id="btn-alarm-ring-snooze10" type="button">💤 10m</button>
+    </div>
+  </div>
+
+  <script src="/static/js/hud.js?v=6.1"></script>
 </body>
 </html>

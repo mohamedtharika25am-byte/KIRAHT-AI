@@ -437,16 +437,49 @@ body.cyber-hud {
   justify-content: center;
 }
 
-/* Module 2: Live Time Segment (⏱️) */
-.pill-time-segment {
-  background: rgba(0, 243, 255, 0.05);
-  border: 1px solid rgba(0, 243, 255, 0.2);
+/* Module 2: Live Time & Alarm/Timer Quick Trigger Button (⏱️) */
+.pill-time-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(0, 243, 255, 0.08);
+  border: 1px solid rgba(0, 243, 255, 0.28);
+  border-radius: 14px;
+  padding: 3px 9px;
+  cursor: pointer;
+  color: var(--text-primary);
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  user-select: none;
 }
 
-.pill-time-segment:hover {
-  background: rgba(0, 243, 255, 0.1);
-  border-color: rgba(0, 243, 255, 0.4);
-  box-shadow: 0 0 10px rgba(0, 243, 255, 0.2);
+.pill-time-btn:hover,
+.pill-time-btn.active {
+  background: rgba(0, 243, 255, 0.18);
+  border-color: rgba(0, 243, 255, 0.75);
+  box-shadow: 0 0 12px rgba(0, 243, 255, 0.3);
+}
+
+.pill-time-btn.active .pill-cal-arrow {
+  transform: rotate(180deg);
+  color: var(--accent-cyan);
+}
+
+.hud-timer-badge {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  color: #ffcc4d;
+  background: rgba(255, 170, 0, 0.16);
+  border: 1px solid rgba(255, 170, 0, 0.6);
+  border-radius: 9px;
+  padding: 1px 6px;
+  font-variant-numeric: tabular-nums;
+  animation: timer-badge-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes timer-badge-pulse {
+  0%, 100% { box-shadow: 0 0 4px rgba(255, 170, 0, 0.25); }
+  50% { box-shadow: 0 0 10px rgba(255, 170, 0, 0.65); }
 }
 
 .hud-clock {
@@ -500,7 +533,9 @@ body.cyber-hud {
 /* ==================== MICRO TACTICAL DROPDOWN CALENDAR (FIGMA STYLE) ==================== */
 .hud-calendar-popup {
   position: fixed;
-  width: 325px;
+  width: 368px;
+  max-height: 82vh;
+  overflow-y: auto;
   background: linear-gradient(145deg, rgba(6, 18, 38, 0.98) 0%, rgba(2, 10, 24, 0.99) 100%);
   backdrop-filter: blur(25px);
   -webkit-backdrop-filter: blur(25px);
@@ -511,6 +546,12 @@ body.cyber-hud {
   z-index: 999999 !important;
   animation: cal-pop-in 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   user-select: none;
+}
+
+.hud-popup-tabs-4 .popup-tab-btn {
+  padding: 5px 4px;
+  font-size: 9.5px;
+  gap: 3px;
 }
 
 @keyframes cal-pop-in {
@@ -785,7 +826,7 @@ body.cyber-hud {
   font-weight: 700;
   border-radius: 4px;
   padding: 3px 5px;
-  width: 78px;
+  width: 102px;
   text-align: center;
   color-scheme: dark;
 }
@@ -915,7 +956,354 @@ body.cyber-hud {
   font-size: 11px;
   border-radius: 4px;
   padding: 4px 6px;
+  min-width: 102px;
   color-scheme: dark;
+}
+
+.rem-input-select {
+  background: rgba(4, 18, 38, 0.92);
+  border: 1px solid rgba(0, 243, 255, 0.28);
+  color: #cceeff;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  border-radius: 4px;
+  padding: 4px 5px;
+  cursor: pointer;
+}
+
+/* Alarms, Timer, Stopwatch, Prayer Sync & Floating Alarm Ring Banner */
+.alarms-list {
+  max-height: 145px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 8px;
+  padding-right: 2px;
+}
+
+.alarm-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: rgba(2, 14, 32, 0.85);
+  border: 1px solid rgba(0, 243, 255, 0.2);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-family: var(--font-mono);
+}
+
+.alarm-item.disabled {
+  opacity: 0.55;
+}
+
+.alarm-item-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.alarm-item-title {
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.alarm-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.alarm-item-time {
+  color: #00f3ff;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.alarm-repeat-badge {
+  font-size: 9px;
+  text-transform: uppercase;
+  color: #00ff88;
+  background: rgba(0, 255, 136, 0.12);
+  border: 1px solid rgba(0, 255, 136, 0.3);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.alarm-item-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.timer-display-box {
+  background: rgba(2, 12, 28, 0.88);
+  border: 1px solid rgba(0, 243, 255, 0.3);
+  border-radius: 8px;
+  padding: 8px 10px;
+  text-align: center;
+  margin-bottom: 8px;
+}
+
+.timer-label-tag {
+  font-family: var(--font-header);
+  font-size: 9.5px;
+  color: #ffaa00;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  margin-bottom: 2px;
+}
+
+.timer-big-digits {
+  font-family: var(--font-mono);
+  font-size: 26px;
+  font-weight: 800;
+  color: #00f3ff;
+  text-shadow: 0 0 12px rgba(0, 243, 255, 0.5);
+  font-variant-numeric: tabular-nums;
+}
+
+.timer-presets-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+  margin-bottom: 7px;
+}
+
+.timer-preset-btn {
+  background: rgba(0, 243, 255, 0.1);
+  border: 1px solid rgba(0, 243, 255, 0.3);
+  color: #cceeff;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 5px 2px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.timer-preset-btn:hover {
+  background: rgba(0, 243, 255, 0.24);
+  border-color: #00f3ff;
+  color: #fff;
+}
+
+.timer-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 7px;
+}
+
+.timer-num-input {
+  width: 46px;
+  background: rgba(0, 243, 255, 0.08);
+  border: 1px solid rgba(0, 243, 255, 0.28);
+  color: #00f3ff;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: center;
+  border-radius: 4px;
+  padding: 4px 3px;
+}
+
+.timer-colon {
+  color: var(--accent-cyan);
+  font-weight: 800;
+}
+
+.timer-label-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.timer-ctrl-row {
+  display: flex;
+  gap: 6px;
+}
+
+.timer-ctrl-btn {
+  flex: 1;
+  background: rgba(0, 243, 255, 0.14);
+  border: 1px solid rgba(0, 243, 255, 0.38);
+  color: #00f3ff;
+  font-family: var(--font-header);
+  font-size: 10px;
+  font-weight: 800;
+  padding: 5px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.timer-ctrl-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.timer-ctrl-btn.danger {
+  background: rgba(255, 75, 75, 0.14);
+  border-color: rgba(255, 75, 75, 0.4);
+  color: #ff7b7b;
+}
+
+.stopwatch-display-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: rgba(2, 12, 28, 0.78);
+  border: 1px solid rgba(0, 243, 255, 0.22);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+.stopwatch-digits {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 800;
+  color: #00ff88;
+  font-variant-numeric: tabular-nums;
+}
+
+.stopwatch-btns {
+  display: flex;
+  gap: 4px;
+}
+
+.stopwatch-laps {
+  max-height: 75px;
+  overflow-y: auto;
+  margin-top: 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.stopwatch-lap-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 2px 4px;
+  border-bottom: 1px solid rgba(0, 243, 255, 0.08);
+}
+
+.prayer-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.btn-sync-prayers {
+  background: rgba(0, 255, 136, 0.14);
+  border: 1px solid rgba(0, 255, 136, 0.45);
+  color: #00ff88;
+  font-family: var(--font-header);
+  font-size: 9px;
+  font-weight: 800;
+  padding: 3px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.btn-sync-prayers:hover {
+  background: rgba(0, 255, 136, 0.28);
+}
+
+.prayer-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 7px 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.alarm-ring-overlay {
+  position: fixed;
+  top: 72px;
+  right: 22px;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  background: linear-gradient(145deg, rgba(22, 8, 14, 0.97) 0%, rgba(10, 18, 36, 0.98) 100%);
+  border: 2px solid #ffaa00;
+  border-radius: 14px;
+  padding: 12px 14px;
+  z-index: 9999999;
+  box-shadow: 0 12px 35px rgba(0, 0, 0, 0.85), 0 0 24px rgba(255, 170, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: alarm-banner-pulse 1s ease-in-out infinite alternate;
+}
+
+@keyframes alarm-banner-pulse {
+  from { box-shadow: 0 12px 35px rgba(0, 0, 0, 0.85), 0 0 16px rgba(255, 170, 0, 0.45); }
+  to { box-shadow: 0 12px 35px rgba(0, 0, 0, 0.9), 0 0 32px rgba(255, 90, 50, 0.85); }
+}
+
+.alarm-ring-icon {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.alarm-ring-title {
+  font-family: var(--font-header);
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #ffcc4d;
+  letter-spacing: 0.7px;
+}
+
+.alarm-ring-msg {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #e6f4ff;
+  margin-top: 2px;
+}
+
+.alarm-ring-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.btn-alarm-overlay {
+  flex: 1;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-family: var(--font-header);
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.btn-alarm-stop {
+  background: rgba(255, 75, 75, 0.25);
+  border: 1px solid #ff5e5e;
+  color: #fff;
+}
+
+.btn-alarm-stop:hover {
+  background: rgba(255, 75, 75, 0.45);
+}
+
+.btn-alarm-snooze {
+  background: rgba(255, 170, 0, 0.2);
+  border: 1px solid rgba(255, 170, 0, 0.65);
+  color: #ffcc4d;
+}
+
+.btn-alarm-snooze:hover {
+  background: rgba(255, 170, 0, 0.38);
 }
 
 .btn-add-reminder {

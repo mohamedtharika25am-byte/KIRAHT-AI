@@ -948,9 +948,9 @@ def close_app(app_name: str, call_me: str = "Sir") -> str:
     return f"{call_me}, no active process found for {clean_name.title()}."
 
 
-def _open_url_visible(url: str) -> str:
+def _open_url_visible(url: str, target_browser: str = "") -> str:
     """
-    Opens a URL in the user's Windows default browser visibly and brings it to the foreground.
+    Opens a URL in the specified or Windows default browser visibly with --new-tab and brings it to foreground.
     Works reliably even when called from a detached background Web HUD server process.
     """
     import winreg
@@ -971,28 +971,39 @@ def _open_url_visible(url: str) -> str:
         ],
     }
 
-    preferred_browser = ""
-    try:
-        with winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
-        ) as key:
-            prog_id, _ = winreg.QueryValueEx(key, "ProgId")
-            pl = str(prog_id).lower()
-            if "brave" in pl:
-                preferred_browser = "brave"
-            elif "chrome" in pl:
-                preferred_browser = "chrome"
-            elif "edge" in pl:
-                preferred_browser = "edge"
-    except Exception:
-        pass
+    preferred_browser = (target_browser or "").strip().lower()
+    if preferred_browser not in browser_exes:
+        preferred_browser = ""
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
+            ) as key:
+                prog_id, _ = winreg.QueryValueEx(key, "ProgId")
+                pl = str(prog_id).lower()
+                if "brave" in pl:
+                    preferred_browser = "brave"
+                elif "chrome" in pl:
+                    preferred_browser = "chrome"
+                elif "edge" in pl:
+                    preferred_browser = "edge"
+        except Exception:
+            pass
 
     if preferred_browser:
         for exe in browser_exes.get(preferred_browser, []):
             if os.path.exists(exe):
                 try:
-                    subprocess.Popen([exe, url])
+                    creation_flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0
+                    subprocess.Popen(
+                        [exe, "--new-tab", url],
+                        creationflags=creation_flags,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        stdin=subprocess.DEVNULL,
+                        close_fds=True,
+                    )
+                    time.sleep(0.2)
                     try:
                         switch_to_app_window(preferred_browser, call_me="Sir")
                     except Exception:
@@ -1012,7 +1023,7 @@ def open_web(site_name: str, search_query: str = "", call_me: str = "Sir") -> st
     """
     Opens web services or performs direct searches on YouTube/Google.
     """
-    clean_site = site_name.lower().strip()
+    clean_site = re.sub(r"^(?:open|launch|start)\s+", "", site_name.lower().strip()).strip()
     set_last_app(clean_site)
 
     if clean_site == "youtube" and search_query:
@@ -1070,64 +1081,20 @@ def open_in_target_browser(target_query: str, browser_name: str = "chrome", call
         url = f"https://www.google.com/search?q={encoded}"
         site_title = f"'{clean_target}'"
 
-    # Browser launch logic
-    if clean_browser == "chrome":
-        chrome_paths = [
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
-        ]
-        for cp in chrome_paths:
-            if os.path.exists(cp):
-                try:
-                    subprocess.Popen([cp, url])
-                    return True, f"{call_me}, opened {site_title} in Google Chrome."
-                except Exception:
-                    pass
-        try:
-            subprocess.Popen(["start", "chrome", url], shell=True)
-            return True, f"{call_me}, opened {site_title} in Google Chrome."
-        except Exception:
-            pass
+    # Browser launch logic (unified detached --new-tab + window activation)
+    browser_labels = {
+        "chrome": "Google Chrome",
+        "brave": "Brave Browser",
+        "edge": "Microsoft Edge",
+    }
+    if clean_browser in browser_labels:
+        _open_url_visible(url, target_browser=clean_browser)
+        return True, f"{call_me}, opened {site_title} in {browser_labels[clean_browser]}."
 
-    elif clean_browser == "brave":
-        brave_paths = [
-            r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
-            r"C:\Program Files (x86)\BraveSoftware\Brave-Browser\Application\brave.exe",
-            os.path.expandvars(r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe"),
-        ]
-        for bp in brave_paths:
-            if os.path.exists(bp):
-                try:
-                    subprocess.Popen([bp, url])
-                    return True, f"{call_me}, opened {site_title} in Brave Browser."
-                except Exception:
-                    pass
-        try:
-            subprocess.Popen(["start", "brave", url], shell=True)
-            return True, f"{call_me}, opened {site_title} in Brave Browser."
-        except Exception:
-            pass
-
-    elif clean_browser == "edge":
-        edge_paths = [
-            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-        ]
-        for ep in edge_paths:
-            if os.path.exists(ep):
-                try:
-                    subprocess.Popen([ep, url])
-                    return True, f"{call_me}, opened {site_title} in Microsoft Edge."
-                except Exception:
-                    pass
-
-    # Default browser fallback
     try:
-        import webbrowser
-        webbrowser.open(url)
-        browser_label = clean_browser.title() if clean_browser not in ("web", "browser", "default") else "your browser"
-        return True, f"{call_me}, opened {site_title} in {browser_label}."
+        opened_in = _open_url_visible(url)
+        label = browser_labels.get(opened_in, "your browser")
+        return True, f"{call_me}, opened {site_title} in {label}."
     except Exception as e:
         return False, f"{call_me}, failed to open browser: {e}"
 
@@ -2055,11 +2022,15 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
         query = re.sub(r"^(?:for|about)\s+", "", query, flags=re.IGNORECASE).strip()
         return True, open_web("google", search_query=query, call_me=call_me)
 
-    # 18. Open Web Destinations & Websites (Voice & Desktop Action)
-    web_match = (
-        re.search(r"^(?:please\s+)?(?:open|go to|launch)\s+(?:the\s+)?(?:website\s+|site\s+|web\s+)?(youtube|google|github|gmail|linkedin|twitter|reddit|instagram|facebook|netflix|spotify|chatgpt|wikipedia|amazon|canva|pinterest|flipkart)\b", cleaned)
-        or re.search(r"^(?:please\s+)?(?:open|go to|launch)\s+(?:the\s+)?(?:website\s+|site\s+|web\s+)?([a-zA-Z0-9\-]+\.(?:com|org|net|io|in|edu|gov))\b", cleaned)
-    )
+    # 18. Open Web Destinations & Websites (Voice & Desktop Action, skip if explicit browser target specified)
+    has_explicit_browser = bool(re.search(r"\bin\s+(?:chrome|google chrome|brave|brave browser|edge|web|browser|default browser)\b", cleaned))
+    web_match = None
+    if not has_explicit_browser:
+        web_match = (
+            re.search(r"^(?:please\s+)?(?:open|go to|launch|start)\s+(?:the\s+)?(?:website\s+|site\s+|web\s+)?(youtube|google|github|gmail|linkedin|twitter|reddit|instagram|facebook|netflix|spotify|chatgpt|wikipedia|amazon|canva|pinterest|flipkart)\b", cleaned)
+            or re.search(r"^(?:please\s+)?(?:open|go to|launch|start)\s+(?:the\s+)?(?:website\s+|site\s+|web\s+)?([a-zA-Z0-9\-]+\.(?:com|org|net|io|in|edu|gov))\b", cleaned)
+            or re.search(r"^(youtube|google|github|gmail|linkedin|twitter|reddit|instagram|facebook|netflix|spotify|chatgpt|wikipedia|amazon|canva|pinterest|flipkart)\s+(?:ah\s+)?(?:open\s+pannu|podu|open)\b", cleaned)
+        )
     if web_match:
         site = web_match.group(1).strip()
         return True, open_web(site, call_me=call_me)

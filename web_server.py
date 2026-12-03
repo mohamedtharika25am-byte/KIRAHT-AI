@@ -111,21 +111,61 @@ async def get_reminders_api():
     return load_reminders()
 
 
+async def reminder_watcher_loop():
+    """Single shared background watcher that broadcasts due alarms/prayers to all active WS clients."""
+    while True:
+        try:
+            await asyncio.sleep(6.0)
+            from reminder_tools import check_due_reminders
+            from system_tools import show_desktop_notification
+            due_list = await asyncio.to_thread(check_due_reminders)
+            for due in due_list:
+                await asyncio.to_thread(
+                    show_desktop_notification,
+                    due.get("title", "KIRAHT Reminder"),
+                    due.get("message", "Time for prayer"),
+                )
+                add_chat_history_message(
+                    "assistant",
+                    f"{due.get('icon', '🕌')} **{due.get('title')}**: {due.get('message')}",
+                    meta={"engine": "reminder", "source_label": "KIRAHT REMINDER", "reminder_id": due.get("id")}
+                )
+                for ws in list(manager.active_connections):
+                    await manager.send_json(ws, {
+                        "type": "reminder_alert",
+                        "reminder": due
+                    })
+                    await manager.send_json(ws, {
+                        "type": "activity",
+                        "actor": "Reminder",
+                        "action": due.get("title", "Alert"),
+                        "detail": due.get("message", ""),
+                        "timestamp": datetime.datetime.now().strftime("%I:%M:%S %p"),
+                    })
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            await asyncio.sleep(2.0)
+
+
 @app.on_event("startup")
 async def on_startup():
-    """Pre-warms heavy AI clients in the background on server start."""
+    """Pre-warms heavy AI clients and starts the shared alarm/reminder watcher on server start."""
     warm_up_clients()
+    watcher = getattr(app.state, "reminder_watcher_task", None)
+    if watcher is None or watcher.done():
+        app.state.reminder_watcher_task = asyncio.create_task(reminder_watcher_loop())
 
 
 @app.post("/api/reminders/save")
 async def save_reminders_api(request: Request):
-    """Merges and saves updated prayer times, custom reminders, or settings."""
+    """Merges and saves updated prayer times, alarms, custom reminders, or settings."""
     from reminder_tools import load_reminders, save_reminders
     try:
         patch = await request.json()
         current = load_reminders()
         if isinstance(patch, dict):
-            for key in ("prayer_times", "custom_reminders", "settings", "history"):
+            for key in ("prayer_times", "alarms", "custom_reminders", "settings", "history", "last_triggered_id"):
                 if key in patch:
                     current[key] = patch[key]
         ok = save_reminders(current)
@@ -136,14 +176,33 @@ async def save_reminders_api(request: Request):
 
 @app.post("/api/reminders/action")
 async def handle_reminder_action_api(request: Request):
-    """Handles accept/deny response to a reminder."""
+    """Handles accept/deny/snooze response to a reminder or alarm."""
     from reminder_tools import record_reminder_response
     try:
         body = await request.json()
         rem_id = body.get("id", "")
         action = body.get("action", "accept")
-        ok, msg = record_reminder_response(rem_id, action)
+        snooze_mins = body.get("snooze_minutes")
+        ok, msg = record_reminder_response(rem_id, action, snooze_minutes=snooze_mins)
         return {"status": "success" if ok else "error", "message": msg}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+@app.post("/api/reminders/sync-prayers")
+async def sync_prayers_api(request: Request):
+    """Auto-syncs 5 daily prayer times via AlAdhan API for a given city/country."""
+    from reminder_tools import sync_prayer_times_for_city
+    try:
+        body = {}
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        city = str(body.get("city", "Coimbatore") or "Coimbatore").strip()
+        country = str(body.get("country", "India") or "India").strip()
+        ok, data, msg = await asyncio.to_thread(sync_prayer_times_for_city, city, country)
+        return {"status": "success" if ok else "error", "message": msg, "data": data}
     except Exception as e:
         return {"status": "error", "message": str(e)}
 
@@ -642,9 +701,8 @@ async def websocket_endpoint(websocket: WebSocket):
     except Exception as err:
         print(f"[!] WebSocket handshake error: {err}")
 
-    # Background task to push live telemetry and check due reminders
+    # Background task to push live telemetry (alarm/prayer reminders run in single shared watcher)
     async def telemetry_pusher():
-        reminder_tick = 0
         while True:
             try:
                 await asyncio.sleep(1.5)
@@ -652,38 +710,9 @@ async def websocket_endpoint(websocket: WebSocket):
                     break
                 live_telem = await asyncio.to_thread(get_system_telemetry)
                 await manager.send_json(websocket, {"type": "telemetry", "data": live_telem})
-
-                reminder_tick += 1
-                if reminder_tick >= 5:  # Every ~7.5 seconds check for prayer & event reminders
-                    reminder_tick = 0
-                    from reminder_tools import check_due_reminders
-                    from system_tools import show_desktop_notification
-                    due_list = await asyncio.to_thread(check_due_reminders)
-                    for due in due_list:
-                        await asyncio.to_thread(
-                            show_desktop_notification,
-                            due.get("title", "KIRAHT Reminder"),
-                            due.get("message", "Time for prayer"),
-                        )
-                        await manager.send_json(websocket, {
-                            "type": "reminder_alert",
-                            "reminder": due
-                        })
-                        await manager.send_json(websocket, {
-                            "type": "activity",
-                            "actor": "Reminder",
-                            "action": due.get("title", "Alert"),
-                            "detail": due.get("message", ""),
-                            "timestamp": datetime.datetime.now().strftime("%I:%M:%S %p"),
-                        })
-                        add_chat_history_message(
-                            "assistant",
-                            f"{due.get('icon', '🕌')} **{due.get('title')}**: {due.get('message')}",
-                            meta={"engine": "reminder", "source_label": "KIRAHT REMINDER", "reminder_id": due.get("id")}
-                        )
             except asyncio.CancelledError:
                 break
-            except Exception as push_err:
+            except Exception:
                 await asyncio.sleep(1.0)
 
     push_task = asyncio.create_task(telemetry_pusher())
@@ -720,8 +749,9 @@ async def websocket_endpoint(websocket: WebSocket):
             if msg_type == "reminder_action":
                 rem_id = msg_obj.get("id", "")
                 action = msg_obj.get("action", "accept")
+                snooze_mins = msg_obj.get("snooze_minutes")
                 from reminder_tools import record_reminder_response
-                ok, resp_str = record_reminder_response(rem_id, action)
+                ok, resp_str = record_reminder_response(rem_id, action, snooze_minutes=snooze_mins)
                 await manager.send_json(websocket, {
                     "type": "activity",
                     "actor": "User",
@@ -834,6 +864,13 @@ async def websocket_endpoint(websocket: WebSocket):
                                     "action": event.get("action", ""),
                                     "detail": event.get("detail", ""),
                                     "timestamp": datetime.datetime.now().strftime("%I:%M:%S %p"),
+                                })
+
+                            elif event_type == "timer_start":
+                                await manager.send_json(websocket, {
+                                    "type": "start_timer",
+                                    "seconds": event.get("seconds", 60),
+                                    "label": event.get("label", "Timer"),
                                 })
 
                             elif event_type == "chunk":

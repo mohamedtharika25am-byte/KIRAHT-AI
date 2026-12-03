@@ -274,6 +274,15 @@
 
       case 'reminder_alert':
         renderReminderChatCard(packet.reminder);
+        if (typeof showAlarmRingBanner === 'function') {
+          showAlarmRingBanner(packet.reminder);
+        }
+        break;
+
+      case 'start_timer':
+        if (typeof startCountdownTimer === 'function') {
+          startCountdownTimer(packet.seconds, packet.label);
+        }
         break;
 
       case 'pong':
@@ -877,9 +886,13 @@
     }
   }
 
-  function handleReminderActionClick(reminderId, action, cardEl, btnAccept, btnDeny) {
+  function handleReminderActionClick(reminderId, action, cardEl, btnAccept, btnDeny, snoozeMinutes) {
     if (btnAccept) btnAccept.disabled = true;
     if (btnDeny) btnDeny.disabled = true;
+
+    if (typeof hideAlarmRingBanner === 'function') {
+      hideAlarmRingBanner(reminderId);
+    }
 
     if (action === 'accept') {
       if (btnAccept) {
@@ -888,18 +901,30 @@
       }
       if (btnDeny) btnDeny.style.display = 'none';
     } else {
+      const mins = snoozeMinutes || 10;
       if (btnDeny) {
-        btnDeny.innerHTML = `<span>⏰</span> SNOOZED (10M)`;
+        btnDeny.innerHTML = `<span>⏰</span> SNOOZED (${mins}M)`;
         btnDeny.style.background = 'rgba(255, 170, 0, 0.4)';
       }
       if (btnAccept) btnAccept.style.display = 'none';
     }
 
-    sendWebSocket({
+    const payload = {
       type: 'reminder_action',
       id: reminderId,
       action: action
-    });
+    };
+    if (snoozeMinutes) {
+      payload.snooze_minutes = snoozeMinutes;
+    }
+
+    if (!sendWebSocket(payload)) {
+      fetch('/api/reminders/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: reminderId, action: action, snooze_minutes: snoozeMinutes || null })
+      }).catch(() => {});
+    }
   }
 
   // =========================================================================
@@ -3787,7 +3812,7 @@
     const anchor = document.getElementById('clock-date-pill') || btnToggleCalendar;
     if (!anchor) return;
     const rect = anchor.getBoundingClientRect();
-    const popupWidth = 325;
+    const popupWidth = 368;
 
     hudCalendarPopup.style.position = 'fixed';
     hudCalendarPopup.style.top = `${Math.round(rect.bottom + 8)}px`;
@@ -3802,10 +3827,19 @@
     hudCalendarPopup.style.zIndex = '999999';
   }
 
-  function toggleCalendar(forceState) {
+  const btnToggleTimeAlarm = document.getElementById('btn-toggle-time-alarm');
+  const hudTimerBadge = document.getElementById('hud-timer-badge');
+  let activePopupTab = 'calendar';
+
+  function toggleCalendar(forceState, targetTab) {
     if (!hudCalendarPopup) return;
     const isVisible = hudCalendarPopup.style.display !== 'none';
-    const targetState = forceState !== undefined ? forceState : !isVisible;
+    let targetState = forceState !== undefined ? forceState : !isVisible;
+
+    // If popup is already open on a DIFFERENT tab and user clicked the other header pill, switch tab instead of closing
+    if (forceState === undefined && isVisible && targetTab && activePopupTab !== targetTab) {
+      targetState = true;
+    }
 
     if (targetState) {
       calViewYear = new Date().getFullYear();
@@ -3814,17 +3848,39 @@
       loadAndRenderReminders();
       hudCalendarPopup.style.display = 'block';
       positionCalendarPopup();
-      if (btnToggleCalendar) btnToggleCalendar.classList.add('active');
+      if (targetTab) {
+        switchPopupTab(targetTab);
+      } else {
+        switchPopupTab(activePopupTab || 'calendar');
+      }
     } else {
       hudCalendarPopup.style.display = 'none';
       if (btnToggleCalendar) btnToggleCalendar.classList.remove('active');
+      if (btnToggleTimeAlarm) btnToggleTimeAlarm.classList.remove('active');
     }
   }
 
   if (btnToggleCalendar) {
     btnToggleCalendar.addEventListener('click', function (e) {
       e.stopPropagation();
-      toggleCalendar();
+      if (hudCalendarPopup && hudCalendarPopup.style.display !== 'none' && activePopupTab === 'calendar') {
+        toggleCalendar(false);
+      } else {
+        toggleCalendar(true, 'calendar');
+      }
+    });
+  }
+
+  if (btnToggleTimeAlarm) {
+    btnToggleTimeAlarm.addEventListener('click', function (e) {
+      e.stopPropagation();
+      const isTimeTab = activePopupTab === 'alarms' || activePopupTab === 'timer' || activePopupTab === 'reminders';
+      if (hudCalendarPopup && hudCalendarPopup.style.display !== 'none' && isTimeTab) {
+        toggleCalendar(false);
+      } else {
+        const preferredTab = (typeof timerRemainingSeconds !== 'undefined' && timerRemainingSeconds > 0) ? 'timer' : 'alarms';
+        toggleCalendar(true, preferredTab);
+      }
     });
   }
 
@@ -3862,15 +3918,29 @@
   }
 
   // =========================================================================
-  // POPUP TABS & PRAYER SCHEDULE / CUSTOM REMINDERS MANAGER
+  // POPUP TABS: CALENDAR / ALARMS / TIMER & STOPWATCH / PRAYER SCHEDULE
   // =========================================================================
   const tabBtnCalendar = document.getElementById('tab-btn-calendar');
+  const tabBtnAlarms = document.getElementById('tab-btn-alarms');
+  const tabBtnTimer = document.getElementById('tab-btn-timer');
   const tabBtnReminders = document.getElementById('tab-btn-reminders');
+
   const tabContentCalendar = document.getElementById('tab-content-calendar');
+  const tabContentAlarms = document.getElementById('tab-content-alarms');
+  const tabContentTimer = document.getElementById('tab-content-timer');
   const tabContentReminders = document.getElementById('tab-content-reminders');
+
+  const alarmsListEl = document.getElementById('alarms-list');
+  const newAlarmTitle = document.getElementById('new-alarm-title');
+  const newAlarmTime = document.getElementById('new-alarm-time');
+  const newAlarmRepeat = document.getElementById('new-alarm-repeat');
+  const btnAddAlarm = document.getElementById('btn-add-alarm');
+
   const prayerTimesList = document.getElementById('prayer-times-list');
   const customRemindersList = document.getElementById('custom-reminders-list');
   const btnSavePrayers = document.getElementById('btn-save-prayers');
+  const btnSyncPrayers = document.getElementById('btn-sync-prayers');
+  const prayerPreAlert = document.getElementById('prayer-pre-alert');
   const btnAddReminder = document.getElementById('btn-add-reminder');
   const newRemTitle = document.getElementById('new-rem-title');
   const newRemTime = document.getElementById('new-rem-time');
@@ -3878,32 +3948,32 @@
   let activeRemindersData = null;
 
   function switchPopupTab(tabName) {
-    if (tabName === 'calendar') {
-      if (tabBtnCalendar) tabBtnCalendar.classList.add('active');
-      if (tabBtnReminders) tabBtnReminders.classList.remove('active');
-      if (tabContentCalendar) tabContentCalendar.classList.add('active');
-      if (tabContentReminders) tabContentReminders.classList.remove('active');
-    } else {
-      if (tabBtnReminders) tabBtnReminders.classList.add('active');
-      if (tabBtnCalendar) tabBtnCalendar.classList.remove('active');
-      if (tabContentReminders) tabContentReminders.classList.add('active');
-      if (tabContentCalendar) tabContentCalendar.classList.remove('active');
+    activePopupTab = tabName || 'calendar';
+    const tabMap = {
+      calendar: { btn: tabBtnCalendar, content: tabContentCalendar },
+      alarms: { btn: tabBtnAlarms, content: tabContentAlarms },
+      timer: { btn: tabBtnTimer, content: tabContentTimer },
+      reminders: { btn: tabBtnReminders, content: tabContentReminders }
+    };
+    Object.keys(tabMap).forEach(key => {
+      const entry = tabMap[key];
+      const isAct = key === activePopupTab;
+      if (entry.btn) entry.btn.classList.toggle('active', isAct);
+      if (entry.content) entry.content.classList.toggle('active', isAct);
+    });
+
+    if (btnToggleCalendar) btnToggleCalendar.classList.toggle('active', activePopupTab === 'calendar');
+    if (btnToggleTimeAlarm) btnToggleTimeAlarm.classList.toggle('active', activePopupTab !== 'calendar');
+
+    if (activePopupTab === 'alarms' || activePopupTab === 'reminders') {
       loadAndRenderReminders();
     }
   }
 
-  if (tabBtnCalendar) {
-    tabBtnCalendar.addEventListener('click', function (e) {
-      e.stopPropagation();
-      switchPopupTab('calendar');
-    });
-  }
-  if (tabBtnReminders) {
-    tabBtnReminders.addEventListener('click', function (e) {
-      e.stopPropagation();
-      switchPopupTab('reminders');
-    });
-  }
+  if (tabBtnCalendar) tabBtnCalendar.addEventListener('click', e => { e.stopPropagation(); switchPopupTab('calendar'); });
+  if (tabBtnAlarms) tabBtnAlarms.addEventListener('click', e => { e.stopPropagation(); switchPopupTab('alarms'); });
+  if (tabBtnTimer) tabBtnTimer.addEventListener('click', e => { e.stopPropagation(); switchPopupTab('timer'); });
+  if (tabBtnReminders) tabBtnReminders.addEventListener('click', e => { e.stopPropagation(); switchPopupTab('reminders'); });
 
   async function loadAndRenderReminders() {
     try {
@@ -3911,7 +3981,8 @@
       if (!resp.ok) return;
       const data = await resp.json();
       activeRemindersData = data;
-      renderPrayerTimes(data.prayer_times || {});
+      renderAlarms(data.alarms || []);
+      renderPrayerTimes(data.prayer_times || {}, data.settings || {});
       renderCustomReminders(data.custom_reminders || []);
     } catch (err) {
       console.warn('[HUD] Failed loading reminders:', err);
@@ -3926,7 +3997,137 @@
     isha: '🌙'
   };
 
-  function renderPrayerTimes(prayers) {
+  function renderAlarms(alarmsList) {
+    if (!alarmsListEl) return;
+    alarmsListEl.innerHTML = '';
+
+    if (!alarmsList || alarmsList.length === 0) {
+      alarmsListEl.innerHTML = '<div style="font-size:10px; color:var(--text-muted); text-align:center; padding:6px 0;">No alarms configured</div>';
+      return;
+    }
+
+    alarmsList.forEach(alarm => {
+      const item = document.createElement('div');
+      item.className = `alarm-item${alarm.enabled === false ? ' disabled' : ''}`;
+      item.innerHTML = `
+        <div class="alarm-item-main">
+          <span class="alarm-item-title" title="${escapeHtml(alarm.title || 'Alarm')}">⏰ ${escapeHtml(alarm.title || 'Alarm')}</span>
+          <div class="alarm-item-meta">
+            <span class="alarm-item-time">${escapeHtml(alarm.time || '07:00')}</span>
+            <span class="alarm-repeat-badge">${escapeHtml(alarm.repeat || 'daily')}</span>
+          </div>
+        </div>
+        <div class="alarm-item-controls">
+          <input type="checkbox" class="prayer-toggle alarm-toggle" ${alarm.enabled !== false ? 'checked' : ''} title="Enable/Disable Alarm">
+          <button class="btn-del-reminder" title="Delete alarm" type="button">✕</button>
+        </div>
+      `;
+      const tog = item.querySelector('.alarm-toggle');
+      if (tog) {
+        tog.addEventListener('change', async function (e) {
+          e.stopPropagation();
+          await toggleAlarmEnabled(alarm.id, tog.checked);
+        });
+      }
+      const delBtn = item.querySelector('.btn-del-reminder');
+      if (delBtn) {
+        delBtn.addEventListener('click', async function (e) {
+          e.stopPropagation();
+          await deleteAlarmItem(alarm.id);
+        });
+      }
+      alarmsListEl.appendChild(item);
+    });
+  }
+
+  async function addAlarmItem() {
+    if (!newAlarmTime) return;
+    const title = (newAlarmTitle && newAlarmTitle.value.trim()) || 'Alarm';
+    const time = newAlarmTime.value;
+    const repeat = (newAlarmRepeat && newAlarmRepeat.value) || 'daily';
+    if (!time) return;
+
+    try {
+      const curList = (activeRemindersData && Array.isArray(activeRemindersData.alarms))
+        ? [...activeRemindersData.alarms]
+        : [];
+      curList.push({
+        id: `alarm_${Date.now()}`,
+        title: title,
+        time: time,
+        repeat: repeat,
+        enabled: true,
+        snooze_until: null,
+        last_fired_date: null
+      });
+      const resp = await fetch('/api/reminders/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ alarms: curList })
+      });
+      if (resp.ok) {
+        const res = await resp.json();
+        activeRemindersData = (res && res.data) ? res.data : { ...(activeRemindersData || {}), alarms: curList };
+        renderAlarms(activeRemindersData.alarms || curList);
+        if (newAlarmTitle) newAlarmTitle.value = '';
+        logActivity('System', 'Alarm Set', `${title} at ${time} (${repeat})`);
+      }
+    } catch (err) {
+      console.warn('[HUD] Failed adding alarm:', err);
+    }
+  }
+
+  async function toggleAlarmEnabled(alarmId, isEnabled) {
+    if (!activeRemindersData || !Array.isArray(activeRemindersData.alarms)) return;
+    const updated = activeRemindersData.alarms.map(a =>
+      a.id === alarmId ? { ...a, enabled: isEnabled, snooze_until: isEnabled ? a.snooze_until : null } : a
+    );
+    try {
+      const resp = await fetch('/api/reminders/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ alarms: updated })
+      });
+      if (resp.ok) {
+        const res = await resp.json();
+        activeRemindersData = (res && res.data) ? res.data : { ...activeRemindersData, alarms: updated };
+        renderAlarms(activeRemindersData.alarms || updated);
+      }
+    } catch (err) {
+      console.warn('[HUD] Failed toggling alarm:', err);
+    }
+  }
+
+  async function deleteAlarmItem(alarmId) {
+    if (!activeRemindersData || !Array.isArray(activeRemindersData.alarms)) return;
+    const updated = activeRemindersData.alarms.filter(a => a.id !== alarmId);
+    try {
+      const resp = await fetch('/api/reminders/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ alarms: updated })
+      });
+      if (resp.ok) {
+        const res = await resp.json();
+        activeRemindersData = (res && res.data) ? res.data : { ...activeRemindersData, alarms: updated };
+        renderAlarms(activeRemindersData.alarms || updated);
+      }
+    } catch (err) {
+      console.warn('[HUD] Failed deleting alarm:', err);
+    }
+  }
+
+  if (btnAddAlarm) {
+    btnAddAlarm.addEventListener('click', function (e) {
+      e.stopPropagation();
+      addAlarmItem();
+    });
+  }
+
+  function renderPrayerTimes(prayers, settingsObj) {
+    if (prayerPreAlert && settingsObj && settingsObj.pre_prayer_minutes !== undefined) {
+      prayerPreAlert.value = String(settingsObj.pre_prayer_minutes);
+    }
     if (!prayerTimesList) return;
     prayerTimesList.innerHTML = '';
 
@@ -3985,6 +4186,10 @@
     const toggles = prayerTimesList.querySelectorAll('.prayer-toggle');
 
     const updatedPrayers = (activeRemindersData && activeRemindersData.prayer_times) ? { ...activeRemindersData.prayer_times } : {};
+    const updatedSettings = (activeRemindersData && activeRemindersData.settings) ? { ...activeRemindersData.settings } : {};
+    if (prayerPreAlert) {
+      updatedSettings.pre_prayer_minutes = parseInt(prayerPreAlert.value || '0', 10) || 0;
+    }
 
     inputs.forEach(inp => {
       const pKey = inp.getAttribute('data-prayer');
@@ -4008,7 +4213,7 @@
       const resp = await fetch('/api/reminders/save', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prayer_times: updatedPrayers })
+        body: JSON.stringify({ prayer_times: updatedPrayers, settings: updatedSettings })
       });
       if (resp.ok) {
         const res = await resp.json();
@@ -4045,6 +4250,335 @@
       savePrayerSchedule();
     });
   }
+
+  if (btnSyncPrayers) {
+    btnSyncPrayers.addEventListener('click', async function (e) {
+      e.stopPropagation();
+      btnSyncPrayers.disabled = true;
+      btnSyncPrayers.textContent = '⏳ SYNCING...';
+      try {
+        const resp = await fetch('/api/reminders/sync-prayers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ city: 'Coimbatore', country: 'India' })
+        });
+        const res = await resp.json();
+        if (res && res.status === 'success' && res.data) {
+          activeRemindersData = res.data;
+          renderPrayerTimes(res.data.prayer_times || {}, res.data.settings || {});
+          btnSyncPrayers.textContent = '✅ SYNCED';
+          logActivity('System', 'Prayer Sync', res.message || 'Coimbatore prayer times updated');
+        } else {
+          btnSyncPrayers.textContent = '⚠️ FAILED';
+        }
+      } catch (err) {
+        btnSyncPrayers.textContent = '⚠️ ERROR';
+      } finally {
+        setTimeout(() => {
+          btnSyncPrayers.textContent = '🔄 AUTO-SYNC';
+          btnSyncPrayers.disabled = false;
+        }, 2200);
+      }
+    });
+  }
+
+  // =========================================================================
+  // COUNTDOWN TIMER, POMODORO, STOPWATCH & LOOPING ALARM RINGTONE OVERLAY
+  // =========================================================================
+  const popupTimerDisplay = document.getElementById('popup-timer-display');
+  const popupTimerLabel = document.getElementById('popup-timer-label');
+  const customTimerMins = document.getElementById('custom-timer-mins');
+  const customTimerSecs = document.getElementById('custom-timer-secs');
+  const customTimerLabel = document.getElementById('custom-timer-label');
+  const btnStartCustomTimer = document.getElementById('btn-start-custom-timer');
+  const btnTimerPause = document.getElementById('btn-timer-pause');
+  const btnTimerReset = document.getElementById('btn-timer-reset');
+  const timerPresetBtns = document.querySelectorAll('.timer-preset-btn');
+
+  let timerRemainingSeconds = 0;
+  let timerPaused = false;
+  let timerLabel = 'READY';
+  let timerIntervalId = null;
+
+  function formatCountdown(secs) {
+    const s = Math.max(0, Math.floor(secs));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const rem = s % 60;
+    if (h > 0) {
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+    }
+    return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  }
+
+  function updateTimerUI() {
+    const formatted = formatCountdown(timerRemainingSeconds);
+    if (popupTimerDisplay) popupTimerDisplay.textContent = formatted;
+    if (popupTimerLabel) popupTimerLabel.textContent = timerRemainingSeconds > 0 ? timerLabel : 'READY';
+    if (btnTimerPause) {
+      btnTimerPause.disabled = timerRemainingSeconds <= 0;
+      btnTimerPause.textContent = timerPaused ? '▶ RESUME' : '⏸ PAUSE';
+    }
+    if (hudTimerBadge) {
+      if (timerRemainingSeconds > 0) {
+        hudTimerBadge.style.display = 'inline-block';
+        hudTimerBadge.textContent = `⏳ ${formatted}`;
+      } else {
+        hudTimerBadge.style.display = 'none';
+      }
+    }
+  }
+
+  function startCountdownTimer(seconds, label) {
+    const total = Math.max(1, parseInt(seconds || 60, 10));
+    timerRemainingSeconds = total;
+    timerLabel = (label || 'Timer').trim();
+    timerPaused = false;
+    if (timerIntervalId) clearInterval(timerIntervalId);
+    updateTimerUI();
+
+    timerIntervalId = setInterval(function () {
+      if (timerPaused) return;
+      timerRemainingSeconds--;
+      if (timerRemainingSeconds <= 0) {
+        timerRemainingSeconds = 0;
+        clearInterval(timerIntervalId);
+        timerIntervalId = null;
+        const doneLabel = timerLabel;
+        timerLabel = 'COMPLETED';
+        updateTimerUI();
+        logActivity('System', 'Timer Complete', `${doneLabel} finished!`);
+        showAlarmRingBanner({
+          id: `timer_${Date.now()}`,
+          category: 'timer',
+          title: `⏳ ${doneLabel} Complete`,
+          message: `Sir, your '${doneLabel}' countdown has finished.`,
+          icon: '⏳',
+          ring: true
+        });
+        if (typeof speakAloud === 'function') {
+          speakAloud(`Sir, your ${doneLabel} timer is complete.`);
+        }
+      } else {
+        updateTimerUI();
+      }
+    }, 1000);
+  }
+
+  timerPresetBtns.forEach(btn => {
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      const mins = parseInt(btn.getAttribute('data-mins') || '5', 10);
+      const lbl = btn.getAttribute('data-label') || `${mins}m Timer`;
+      startCountdownTimer(mins * 60, lbl);
+    });
+  });
+
+  if (btnStartCustomTimer) {
+    btnStartCustomTimer.addEventListener('click', function (e) {
+      e.stopPropagation();
+      const m = Math.max(0, parseInt((customTimerMins && customTimerMins.value) || '0', 10));
+      const s = Math.max(0, parseInt((customTimerSecs && customTimerSecs.value) || '0', 10));
+      const total = m * 60 + s;
+      if (total <= 0) return;
+      const lbl = (customTimerLabel && customTimerLabel.value.trim()) || `${m}m ${s}s Timer`;
+      startCountdownTimer(total, lbl);
+    });
+  }
+
+  if (btnTimerPause) {
+    btnTimerPause.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (timerRemainingSeconds <= 0) return;
+      timerPaused = !timerPaused;
+      updateTimerUI();
+    });
+  }
+
+  if (btnTimerReset) {
+    btnTimerReset.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (timerIntervalId) {
+        clearInterval(timerIntervalId);
+        timerIntervalId = null;
+      }
+      timerRemainingSeconds = 0;
+      timerPaused = false;
+      timerLabel = 'READY';
+      updateTimerUI();
+    });
+  }
+
+  // Tactical Stopwatch
+  const popupSwDisplay = document.getElementById('popup-stopwatch-display');
+  const btnSwToggle = document.getElementById('btn-sw-toggle');
+  const btnSwLap = document.getElementById('btn-sw-lap');
+  const btnSwReset = document.getElementById('btn-sw-reset');
+  const swLapsContainer = document.getElementById('stopwatch-laps');
+  let swRunning = false;
+  let swElapsedMs = 0;
+  let swLastStartTs = 0;
+  let swIntervalId = null;
+  let swLapCount = 0;
+
+  function formatStopwatch(ms) {
+    const tenths = Math.floor((ms % 1000) / 100);
+    const totalSec = Math.floor(ms / 1000);
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${tenths}`;
+  }
+
+  function updateStopwatchDisplay() {
+    const curMs = swRunning ? swElapsedMs + (Date.now() - swLastStartTs) : swElapsedMs;
+    if (popupSwDisplay) popupSwDisplay.textContent = formatStopwatch(curMs);
+  }
+
+  if (btnSwToggle) {
+    btnSwToggle.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (!swRunning) {
+        swRunning = true;
+        swLastStartTs = Date.now();
+        btnSwToggle.textContent = '⏸ PAUSE';
+        if (btnSwLap) btnSwLap.disabled = false;
+        swIntervalId = setInterval(updateStopwatchDisplay, 100);
+      } else {
+        swElapsedMs += Date.now() - swLastStartTs;
+        swRunning = false;
+        btnSwToggle.textContent = '▶ START';
+        if (swIntervalId) { clearInterval(swIntervalId); swIntervalId = null; }
+        updateStopwatchDisplay();
+      }
+    });
+  }
+
+  if (btnSwLap) {
+    btnSwLap.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (!swLapsContainer) return;
+      const curMs = swRunning ? swElapsedMs + (Date.now() - swLastStartTs) : swElapsedMs;
+      swLapCount++;
+      const row = document.createElement('div');
+      row.className = 'stopwatch-lap-row';
+      row.innerHTML = `<span>Lap #${swLapCount}</span><span>${formatStopwatch(curMs)}</span>`;
+      swLapsContainer.prepend(row);
+    });
+  }
+
+  if (btnSwReset) {
+    btnSwReset.addEventListener('click', function (e) {
+      e.stopPropagation();
+      swRunning = false;
+      swElapsedMs = 0;
+      swLapCount = 0;
+      if (swIntervalId) { clearInterval(swIntervalId); swIntervalId = null; }
+      if (btnSwToggle) btnSwToggle.textContent = '▶ START';
+      if (btnSwLap) btnSwLap.disabled = true;
+      if (swLapsContainer) swLapsContainer.innerHTML = '';
+      updateStopwatchDisplay();
+    });
+  }
+
+  // Looping Web Audio Sci-Fi Alarm Ringtone & Floating Alert Banner
+  const alarmRingOverlay = document.getElementById('alarm-ring-overlay');
+  const alarmRingIcon = document.getElementById('alarm-ring-icon');
+  const alarmRingTitle = document.getElementById('alarm-ring-title');
+  const alarmRingMsg = document.getElementById('alarm-ring-msg');
+  const btnAlarmRingStop = document.getElementById('btn-alarm-ring-stop');
+  const btnAlarmRingSnooze5 = document.getElementById('btn-alarm-ring-snooze5');
+  const btnAlarmRingSnooze10 = document.getElementById('btn-alarm-ring-snooze10');
+
+  let alarmRingInterval = null;
+  let alarmAutoStopTimeout = null;
+  let activeRingingReminder = null;
+
+  function playAlarmChimePulse() {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+
+      const now = audioCtx.currentTime;
+      [880, 1174.66, 1318.51].forEach((freq, idx) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+        gain.gain.setValueAtTime(0.001, now + idx * 0.14);
+        gain.gain.exponentialRampToValueAtTime(0.16, now + idx * 0.14 + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.24);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now + idx * 0.14);
+        osc.stop(now + idx * 0.14 + 0.26);
+      });
+    } catch (e) {}
+  }
+
+  function startAlarmRingtone() {
+    stopAlarmRingtone();
+    playAlarmChimePulse();
+    alarmRingInterval = setInterval(playAlarmChimePulse, 1800);
+    alarmAutoStopTimeout = setTimeout(stopAlarmRingtone, 45000);
+  }
+
+  function stopAlarmRingtone() {
+    if (alarmRingInterval) {
+      clearInterval(alarmRingInterval);
+      alarmRingInterval = null;
+    }
+    if (alarmAutoStopTimeout) {
+      clearTimeout(alarmAutoStopTimeout);
+      alarmAutoStopTimeout = null;
+    }
+  }
+
+  function showAlarmRingBanner(reminder) {
+    if (!reminder) return;
+    activeRingingReminder = reminder;
+    if (alarmRingIcon) alarmRingIcon.textContent = reminder.icon || '⏰';
+    if (alarmRingTitle) alarmRingTitle.textContent = reminder.title || 'ALARM TRIGGERED';
+    if (alarmRingMsg) alarmRingMsg.textContent = reminder.message || 'Scheduled alert reached, Sir.';
+    if (alarmRingOverlay) alarmRingOverlay.style.display = 'flex';
+    if (btnAlarmRingSnooze5) btnAlarmRingSnooze5.style.display = reminder.category === 'timer' ? 'none' : '';
+    if (btnAlarmRingSnooze10) btnAlarmRingSnooze10.style.display = reminder.category === 'timer' ? 'none' : '';
+    if (reminder.ring !== false) {
+      startAlarmRingtone();
+    }
+  }
+
+  function hideAlarmRingBanner(reminderId) {
+    if (reminderId && activeRingingReminder && activeRingingReminder.id && activeRingingReminder.id !== reminderId) {
+      return;
+    }
+    stopAlarmRingtone();
+    activeRingingReminder = null;
+    if (alarmRingOverlay) alarmRingOverlay.style.display = 'none';
+  }
+
+  function handleOverlayAlarmButton(action, snoozeMins) {
+    const rem = activeRingingReminder;
+    const remId = (rem && rem.id) || 'latest';
+    const isTimer = rem && rem.category === 'timer';
+    hideAlarmRingBanner();
+    if (!isTimer) {
+      const payload = { type: 'reminder_action', id: remId, action: action };
+      if (snoozeMins) payload.snooze_minutes = snoozeMins;
+      if (!sendWebSocket(payload)) {
+        fetch('/api/reminders/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: remId, action: action, snooze_minutes: snoozeMins || null })
+        }).catch(() => {});
+      }
+    }
+  }
+
+  if (btnAlarmRingStop) btnAlarmRingStop.addEventListener('click', () => handleOverlayAlarmButton('accept'));
+  if (btnAlarmRingSnooze5) btnAlarmRingSnooze5.addEventListener('click', () => handleOverlayAlarmButton('deny', 5));
+  if (btnAlarmRingSnooze10) btnAlarmRingSnooze10.addEventListener('click', () => handleOverlayAlarmButton('deny', 10));
 
   async function addCustomReminderEvent() {
     if (!newRemTitle || !newRemTime) return;
@@ -4117,7 +4651,9 @@
   // Close calendar when clicking outside or pressing Escape
   document.addEventListener('click', function (e) {
     if (hudCalendarPopup && hudCalendarPopup.style.display !== 'none') {
-      if (!hudCalendarPopup.contains(e.target) && (!btnToggleCalendar || !btnToggleCalendar.contains(e.target))) {
+      const clickedCalBtn = btnToggleCalendar && btnToggleCalendar.contains(e.target);
+      const clickedTimeBtn = btnToggleTimeAlarm && btnToggleTimeAlarm.contains(e.target);
+      if (!hudCalendarPopup.contains(e.target) && !clickedCalBtn && !clickedTimeBtn) {
         toggleCalendar(false);
       }
     }
