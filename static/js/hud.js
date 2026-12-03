@@ -36,8 +36,9 @@
   let historyOffset = 0;
   const HISTORY_BATCH_SIZE = 50;
   let isVoiceAutoSendEnabled = localStorage.getItem('kiraht_voice_auto_send') === 'true';
-  let activeVoiceLang = localStorage.getItem('kiraht_voice_lang') || 'en-IN';
+  let activeVoiceLang = localStorage.getItem('kiraht_voice_lang') || 'auto';
   let isSfxEnabled = localStorage.getItem('kiraht_sfx_enabled') !== 'false';
+  let replyFaahPlayedForTurn = false;
 
   // DOM Elements - Core & Navigation
   const chatViewport = document.getElementById('chat-viewport');
@@ -628,15 +629,24 @@
 
   function renderSingleMessage(role, content, timestamp, meta) {
     dismissWelcomeHero();
-    if (role === 'assistant' && thinkingCard) {
-      if (thinkingCard.parentNode) {
-        thinkingCard.parentNode.removeChild(thinkingCard);
+    if (role === 'assistant') {
+      if (!replyFaahPlayedForTurn) {
+        replyFaahPlayedForTurn = true;
+        playReplyFaahSound();
       }
-      thinkingCard = null;
-      currentStreamingCard = null;
-      currentStreamingContentEl = null;
+      if (thinkingCard) {
+        if (thinkingCard.parentNode) {
+          thinkingCard.parentNode.removeChild(thinkingCard);
+        }
+        thinkingCard = null;
+        currentStreamingCard = null;
+        currentStreamingContentEl = null;
+      }
     }
     appendMessageCard(role, content, timestamp, meta);
+    if (role === 'assistant') {
+      replyFaahPlayedForTurn = false;
+    }
     scrollToBottom();
   }
 
@@ -1032,6 +1042,11 @@
   function handleStreamChunk(chunk) {
     if (!chunk) return;
 
+    if (!replyFaahPlayedForTurn) {
+      replyFaahPlayedForTurn = true;
+      playReplyFaahSound();
+    }
+
     // Reset 45-second watchdog timer on every active chunk so active long responses are never cut short
     if (isGenerating && generationWatchdogTimer) {
       clearTimeout(generationWatchdogTimer);
@@ -1163,6 +1178,10 @@
     if (!textToRender && !currentStreamingCard) {
       textToRender = 'Sir, the command was processed. Systems remain standing by.';
     }
+    if (!replyFaahPlayedForTurn && textToRender) {
+      replyFaahPlayedForTurn = true;
+      playReplyFaahSound();
+    }
     try {
       if (!currentStreamingCard && textToRender) {
         if (thinkingCard && thinkingCard.parentNode) {
@@ -1221,6 +1240,7 @@
       accumulatedStreamText = '';
       wordStreamQueue = [];
       thinkingCard = null;
+      replyFaahPlayedForTurn = false;
       setGeneratingState(false);
       if (!isUserScrolledUp) {
         scrollToBottom();
@@ -1634,6 +1654,7 @@
     currentStreamingCard = null;
     currentStreamingContentEl = null;
     accumulatedStreamText = '';
+    replyFaahPlayedForTurn = false;
 
     setGeneratingState(false);
     updateStatus('READY', 'Ready for command');
@@ -1651,9 +1672,7 @@
     const text = chatInput.value.trim();
     if (!text) return;
     dismissWelcomeHero();
-
-    // Trigger sci-fi "FAAAH" uplink sound immediately on enter/transmit
-    playTransmitFaahSound();
+    replyFaahPlayedForTurn = false;
 
     // Immediately render user message card with avatar optimistically (Point 9)
     const nowTime = getCurrentTime();
@@ -1942,14 +1961,16 @@
     return audioCtx;
   }
 
-  // Dedicated Sci-Fi "FAAAH" Uplink Transmit Sound
+  // Dedicated Sci-Fi "FAAAH" Reply Sound (softened volume, triggered on KIRAHT reply)
   const faahAudio = new Audio('/static/audio/fahhh_KcgAXfs.mp3');
   faahAudio.preload = 'auto';
+  faahAudio.volume = 0.22;
 
-  function playTransmitFaahSound() {
+  function playReplyFaahSound() {
     if (!isSfxEnabled) return;
     try {
       if (faahAudio) {
+        faahAudio.volume = 0.22;
         faahAudio.currentTime = 0;
         const playPromise = faahAudio.play();
         if (playPromise !== undefined) {
@@ -1975,7 +1996,7 @@
       const buffer = ctx.createBuffer(1, bufSize, ctx.sampleRate);
       const data = buffer.getChannelData(0);
       for (let i = 0; i < bufSize; i++) {
-        data[i] = (Math.random() * 2 - 1) * 0.75;
+        data[i] = (Math.random() * 2 - 1) * 0.5;
       }
       const noise = ctx.createBufferSource();
       noise.buffer = buffer;
@@ -1988,8 +2009,8 @@
       filter.frequency.exponentialRampToValueAtTime(650, now + 0.32);
 
       const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.01, now);
-      gain.gain.linearRampToValueAtTime(0.32, now + 0.02);
+      gain.gain.setValueAtTime(0.005, now);
+      gain.gain.linearRampToValueAtTime(0.08, now + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
 
       noise.connect(filter);
@@ -2004,7 +2025,7 @@
       osc.type = 'sine';
       osc.frequency.setValueAtTime(420, now);
       osc.frequency.exponentialRampToValueAtTime(140, now + 0.22);
-      oscGain.gain.setValueAtTime(0.12, now);
+      oscGain.gain.setValueAtTime(0.03, now);
       oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
       osc.connect(oscGain);
       oscGain.connect(ctx.destination);
@@ -2049,8 +2070,18 @@
         osc.start(now);
         osc.stop(now + 0.2);
       } else if (type === 'transmit') {
-        // Direct uplink transmission "FAAAH" sound
-        playTransmitFaahSound();
+        // Subtle soft uplink confirmation blip (FAAAH is reserved for KIRAHT reply)
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(520, now);
+        osc.frequency.exponentialRampToValueAtTime(760, now + 0.08);
+        gain.gain.setValueAtTime(0.04, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.1);
       } else if (type === 'interrupt') {
         // Tactical cutoff disengage sound (descending 260Hz -> 70Hz sawtooth burst)
         const osc = ctx.createOscillator();
@@ -2565,21 +2596,25 @@
     }, 45);
   }
 
-  // 8. Dual-Engine Speech Recognition (Offline Whisper + Cloud Web Speech)
+  // 8. Dual-Engine Speech Recognition (Hybrid Tamil + English Backend + Web Speech)
   let activeSpeechEngine = localStorage.getItem('kiraht_speech_engine') || 'offline';
   let offlineAudioStream = null;
   let offlineAudioContext = null;
   let offlineProcessor = null;
+  let offlineZeroGain = null;
   let offlineAudioChunks = [];
   let isOfflineRecording = false;
   let lastAudioVolumeTime = 0;
   let hasDetectedSpeech = false;
+  let offlineNoiseFloor = 0.004;
+  let offlineFrameCount = 0;
+  let offlineMaxTimer = null;
 
   function encodeWAV(samples, sampleRate) {
     const targetSampleRate = 16000;
     let finalSamples = samples;
 
-    // Resample to 16kHz for Whisper
+    // Resample to 16kHz for ASR
     if (sampleRate !== targetSampleRate && samples.length > 0) {
       const ratio = sampleRate / targetSampleRate;
       const newLength = Math.round(samples.length / ratio);
@@ -2589,6 +2624,21 @@
         resampled[i] = samples[index];
       }
       finalSamples = resampled;
+    }
+
+    // Peak-normalize quiet laptop mics so speech is crystal clear
+    let peak = 0;
+    for (let i = 0; i < finalSamples.length; i++) {
+      const a = Math.abs(finalSamples[i]);
+      if (a > peak) peak = a;
+    }
+    if (peak > 0.002 && peak < 0.55) {
+      const gain = Math.min(14.0, 0.7 / peak);
+      const boosted = new Float32Array(finalSamples.length);
+      for (let i = 0; i < finalSamples.length; i++) {
+        boosted[i] = Math.max(-1, Math.min(1, finalSamples[i] * gain));
+      }
+      finalSamples = boosted;
     }
 
     const buffer = new ArrayBuffer(44 + finalSamples.length * 2);
@@ -2634,9 +2684,18 @@
       isListening = true;
       offlineAudioChunks = [];
       hasDetectedSpeech = false;
+      offlineNoiseFloor = 0.004;
+      offlineFrameCount = 0;
       lastAudioVolumeTime = Date.now();
+      if (offlineMaxTimer) {
+        clearTimeout(offlineMaxTimer);
+        offlineMaxTimer = null;
+      }
 
-      offlineAudioStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      offlineAudioStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: false
+      });
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
       offlineAudioContext = new AudioContextClass();
       if (offlineAudioContext.state === 'suspended') {
@@ -2645,56 +2704,73 @@
 
       const source = offlineAudioContext.createMediaStreamSource(offlineAudioStream);
       offlineProcessor = offlineAudioContext.createScriptProcessor(4096, 1, 1);
+      offlineZeroGain = offlineAudioContext.createGain();
+      offlineZeroGain.gain.value = 0;
 
       offlineProcessor.onaudioprocess = function (e) {
         if (!isOfflineRecording) return;
         const inputData = e.inputBuffer.getChannelData(0);
         offlineAudioChunks.push(new Float32Array(inputData));
+        offlineFrameCount++;
 
-        // RMS audio volume detection
+        // RMS audio volume detection with adaptive ambient floor
         let sum = 0;
         for (let i = 0; i < inputData.length; i++) {
           sum += inputData[i] * inputData[i];
         }
         const rms = Math.sqrt(sum / inputData.length);
 
-        if (rms > 0.028) {
+        if (offlineFrameCount <= 4) {
+          offlineNoiseFloor = Math.min(0.02, (offlineNoiseFloor * 0.6) + (rms * 0.4));
+        }
+        const speechThreshold = Math.max(0.008, offlineNoiseFloor * 2.3);
+
+        if (rms > speechThreshold) {
           hasDetectedSpeech = true;
           lastAudioVolumeTime = Date.now();
           if (coreStatusText) coreStatusText.textContent = '[VOICE: DETECTING]';
           if (reactorEpicenter) {
-            const scale = 1 + Math.min(rms * 2.2, 0.45);
+            const scale = 1 + Math.min(rms * 3.0, 0.45);
             reactorEpicenter.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`;
           }
         } else {
           if (coreStatusText && isListening) coreStatusText.textContent = '[VOICE: LISTENING]';
-          // Auto-transcribe after user pauses speaking for 1.3 seconds
+          // Auto-transcribe after user pauses speaking for 1.35 seconds
           const durationSec = (offlineAudioChunks.length * 4096) / offlineAudioContext.sampleRate;
-          if (hasDetectedSpeech && durationSec > 1.2 && Date.now() - lastAudioVolumeTime > 1300) {
+          if (hasDetectedSpeech && durationSec > 1.1 && Date.now() - lastAudioVolumeTime > 1350) {
             stopOfflineMicRecording(true);
           }
         }
       };
 
       source.connect(offlineProcessor);
-      offlineProcessor.connect(offlineAudioContext.destination);
+      offlineProcessor.connect(offlineZeroGain);
+      offlineZeroGain.connect(offlineAudioContext.destination);
+
+      // Safety auto-stop after 18s max single utterance
+      offlineMaxTimer = setTimeout(function () {
+        if (isOfflineRecording) {
+          stopOfflineMicRecording(true);
+        }
+      }, 18000);
 
       if (btnMic) btnMic.classList.add('listening');
       if (btnCentralMic) {
         btnCentralMic.classList.add('active');
         if (centralMicText) centralMicText.textContent = 'MIC ACTIVE';
       }
-      if (chatInput) chatInput.placeholder = 'KIRAHT Local Whisper Listening... Speak your command';
-      setVoicePipelineState('listening', 'OFFLINE WHISPER ACTIVE • LISTENING...');
+      const langBadge = activeVoiceLang === 'ta-IN' ? 'Tamil' : (activeVoiceLang === 'auto' ? 'Tamil + English' : activeVoiceLang);
+      if (chatInput) chatInput.placeholder = `Listening (${langBadge})... Speak your command`;
+      setVoicePipelineState('listening', `VOICE ACTIVE (${langBadge.toUpperCase()}) • LISTENING...`);
       if (userSpeechStatus) {
         userSpeechStatus.textContent = 'LISTENING';
         userSpeechStatus.className = 'speech-live-tag tag-listening';
       }
       playSciFiTone('activate');
-      logActivity('User', 'Offline Mic', 'Local Whisper recording engaged');
+      logActivity('User', 'Mic Active', `Listening (${langBadge})`);
 
     } catch (err) {
-      console.error('[HUD] Offline mic access notice:', err);
+      console.error('[HUD] Mic access notice:', err);
       isOfflineRecording = false;
       isListening = false;
       if (btnMic) btnMic.classList.remove('listening');
@@ -2703,7 +2779,7 @@
         if (centralMicText) centralMicText.textContent = 'MIC STANDBY';
       }
       setVoicePipelineState('idle');
-      showVoiceToast('⚠️ Microphone blocked! Click the lock/camera icon in your address bar to Allow microphone.', 'error');
+      showVoiceToast('⚠️ Microphone blocked or unavailable! Allow mic permission in your browser address bar.', 'error');
     }
   }
 
@@ -2711,6 +2787,10 @@
     if (!isOfflineRecording && !isListening) return;
     isOfflineRecording = false;
     isListening = false;
+    if (offlineMaxTimer) {
+      clearTimeout(offlineMaxTimer);
+      offlineMaxTimer = null;
+    }
 
     if (btnMic) btnMic.classList.remove('listening');
     if (btnCentralMic) {
@@ -2719,9 +2799,19 @@
     }
     if (chatInput) chatInput.placeholder = 'Directive or question...';
 
+    const sampleRate = offlineAudioContext ? offlineAudioContext.sampleRate : 16000;
+
     if (offlineProcessor) {
       try { offlineProcessor.disconnect(); } catch (e) {}
       offlineProcessor = null;
+    }
+    if (offlineZeroGain) {
+      try { offlineZeroGain.disconnect(); } catch (e) {}
+      offlineZeroGain = null;
+    }
+    if (offlineAudioContext) {
+      try { offlineAudioContext.close(); } catch (e) {}
+      offlineAudioContext = null;
     }
     if (offlineAudioStream) {
       try {
@@ -2741,7 +2831,6 @@
 
     // Merge chunks
     const totalLength = offlineAudioChunks.reduce((acc, c) => acc + c.length, 0);
-    const sampleRate = offlineAudioContext ? offlineAudioContext.sampleRate : 16000;
     const merged = new Float32Array(totalLength);
     let offset = 0;
     for (const chunk of offlineAudioChunks) {
@@ -2750,8 +2839,8 @@
     }
     offlineAudioChunks = [];
 
-    // If recording was less than 0.35s, discard as noise
-    if (totalLength < sampleRate * 0.35) {
+    // If recording was less than 0.25s, discard as accidental click
+    if (totalLength < sampleRate * 0.25) {
       setVoicePipelineState('idle');
       if (userSpeechStatus) {
         userSpeechStatus.textContent = 'READY';
@@ -2760,7 +2849,7 @@
       return;
     }
 
-    setVoicePipelineState('processing', 'WHISPER TRANSCRIBING AUDIO...');
+    setVoicePipelineState('processing', 'TRANSCRIBING SPEECH...');
     if (userSpeechStatus) {
       userSpeechStatus.textContent = 'TRANSCRIBING';
       userSpeechStatus.className = 'speech-live-tag tag-processing';
@@ -2769,7 +2858,7 @@
     const wavBlob = encodeWAV(merged, sampleRate);
     const formData = new FormData();
     formData.append('audio', wavBlob, 'whisper_voice.wav');
-    formData.append('lang', localStorage.getItem('kiraht_voice_lang') || 'en');
+    formData.append('lang', activeVoiceLang || localStorage.getItem('kiraht_voice_lang') || 'auto');
 
     try {
       const resp = await fetch('/api/voice/transcribe', {
@@ -2780,7 +2869,7 @@
 
       if (data.status === 'success' && data.text && data.text.trim()) {
         const spoken = data.text.trim();
-        logActivity('User', 'Whisper Transcribed', spoken);
+        logActivity('User', 'Voice Transcribed', `[${data.language || activeVoiceLang}] ${spoken}`);
 
         if (voiceUserText) voiceUserText.textContent = `"${spoken}"`;
         if (chatInput) chatInput.value = spoken;
@@ -2814,10 +2903,11 @@
           userSpeechStatus.textContent = 'READY';
           userSpeechStatus.className = 'speech-live-tag';
         }
+        showVoiceToast('🎙️ No clear speech heard — try speaking again.', 'warning');
       }
     } catch (err) {
       console.error('[HUD] Transcribe error:', err);
-      showVoiceToast('⚠️ Offline Whisper error: ' + err.message, 'error');
+      showVoiceToast('⚠️ Voice transcribe error: ' + err.message, 'error');
       setVoicePipelineState('idle');
       if (userSpeechStatus) {
         userSpeechStatus.textContent = 'READY';
@@ -2834,7 +2924,7 @@
     const rec = new SpeechRecognition();
     rec.continuous = true;
     rec.interimResults = true;
-    const currentLang = localStorage.getItem('kiraht_voice_lang') || 'en-IN';
+    const currentLang = (activeVoiceLang === 'auto' || !activeVoiceLang) ? 'en-IN' : activeVoiceLang;
     rec.lang = currentLang;
 
     rec.onstart = function () {
@@ -3014,8 +3104,8 @@
       startOfflineMicRecording();
       return;
     }
-    const selLang = localStorage.getItem('kiraht_voice_lang') || 'en-IN';
-    recognition.lang = selLang;
+    const rawLang = activeVoiceLang || localStorage.getItem('kiraht_voice_lang') || 'auto';
+    recognition.lang = (rawLang === 'auto') ? 'en-IN' : rawLang;
 
     if (!isListening) {
       try {
@@ -3121,17 +3211,42 @@
   }
 
   const voiceLangSelect = document.getElementById('voice-lang-select');
-  if (voiceLangSelect) {
-    const savedLang = localStorage.getItem('kiraht_voice_lang') || 'en-IN';
-    voiceLangSelect.value = savedLang;
-    voiceLangSelect.addEventListener('change', function () {
-      const newLang = this.value;
-      localStorage.setItem('kiraht_voice_lang', newLang);
-      if (recognition) {
-        recognition.lang = newLang;
+  const btnVoiceLangChip = document.getElementById('btn-voice-lang-chip');
+  const voiceLangLabel = document.getElementById('voice-lang-label');
+
+  function syncVoiceLangUI(langVal) {
+    activeVoiceLang = langVal || 'auto';
+    localStorage.setItem('kiraht_voice_lang', activeVoiceLang);
+    if (voiceLangSelect) {
+      voiceLangSelect.value = activeVoiceLang;
+    }
+    if (voiceLangLabel) {
+      if (activeVoiceLang === 'auto') {
+        voiceLangLabel.textContent = 'EN+TA';
+      } else if (activeVoiceLang.startsWith('ta')) {
+        voiceLangLabel.textContent = 'TA 🇮🇳';
+      } else {
+        voiceLangLabel.textContent = 'EN 🇮🇳';
       }
-      showVoiceToast(`🌐 Voice Recognition language updated to ${newLang}`, 'success');
-      logActivity('User', 'Voice Config', `Language set to ${newLang}`);
+    }
+    if (recognition) {
+      recognition.lang = (activeVoiceLang === 'auto') ? 'en-IN' : activeVoiceLang;
+    }
+  }
+
+  if (voiceLangSelect) {
+    syncVoiceLangUI(activeVoiceLang);
+    voiceLangSelect.addEventListener('change', function () {
+      syncVoiceLangUI(this.value);
+      const labelMap = {
+        'auto': 'AUTO (Tamil + English)',
+        'en-IN': 'English (India / Tanglish)',
+        'ta-IN': 'தமிழ் (Tamil - TA-IN)',
+        'en-US': 'English (US)',
+        'en-GB': 'English (UK)'
+      };
+      showVoiceToast(`🌐 Voice Recognition: ${labelMap[activeVoiceLang] || activeVoiceLang}`, 'success');
+      logActivity('User', 'Voice Config', `Language set to ${activeVoiceLang}`);
     });
   }
 
@@ -3860,30 +3975,24 @@
   }
 
   // Wire Voice Language & Auto-Send Safeguard Chips
-  const btnVoiceLangChip = document.getElementById('btn-voice-lang-chip');
-  const voiceLangLabel = document.getElementById('voice-lang-label');
   const btnAutoSendChip = document.getElementById('btn-auto-send-chip');
   const autoSendLabel = document.getElementById('auto-send-label');
 
   if (btnVoiceLangChip) {
-    if (activeVoiceLang.startsWith('ta')) {
-      if (voiceLangLabel) voiceLangLabel.textContent = 'TA 🇮🇳';
-    } else {
-      if (voiceLangLabel) voiceLangLabel.textContent = 'EN 🇮🇳';
-    }
+    syncVoiceLangUI(activeVoiceLang);
     btnVoiceLangChip.addEventListener('click', function (e) {
       e.preventDefault();
-      if (activeVoiceLang.startsWith('en')) {
-        activeVoiceLang = 'ta-IN';
-        if (voiceLangLabel) voiceLangLabel.textContent = 'TA 🇮🇳';
+      if (activeVoiceLang === 'auto') {
+        syncVoiceLangUI('en-IN');
+        showVoiceToast('🌐 Recognition Language: English (India - EN-IN)', 'info');
+      } else if (activeVoiceLang.startsWith('en')) {
+        syncVoiceLangUI('ta-IN');
         showVoiceToast('🌐 Recognition Language: தமிழ் (Tamil - TA-IN)', 'info');
       } else {
-        activeVoiceLang = 'en-IN';
-        if (voiceLangLabel) voiceLangLabel.textContent = 'EN 🇮🇳';
-        showVoiceToast('🌐 Recognition Language: English (India - EN-IN)', 'info');
+        syncVoiceLangUI('auto');
+        showVoiceToast('🌐 Recognition Language: AUTO (Tamil + English)', 'info');
       }
-      localStorage.setItem('kiraht_voice_lang', activeVoiceLang);
-      if (recognition) recognition.lang = activeVoiceLang;
+      logActivity('User', 'Voice Config', `Language set to ${activeVoiceLang}`);
     });
   }
 

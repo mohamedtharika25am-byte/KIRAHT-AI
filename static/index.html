@@ -417,9 +417,10 @@
               </div>
               <div class="voice-lang-selector" title="Select Speech Recognition Accent / Language">
                 <select id="voice-lang-select" class="voice-lang-select">
-                  <option value="en-IN" selected>🌐 EN-IN (India / Tanglish)</option>
-                  <option value="en-US">🌐 EN-US (United States)</option>
+                  <option value="auto" selected>🌐 AUTO (Tamil + English)</option>
+                  <option value="en-IN">🌐 EN-IN (India / Tanglish)</option>
                   <option value="ta-IN">🌐 TA-IN (Tamil / தமிழ்)</option>
+                  <option value="en-US">🌐 EN-US (United States)</option>
                   <option value="en-GB">🌐 EN-GB (United Kingdom)</option>
                 </select>
               </div>
@@ -656,8 +657,8 @@
                   <span class="mic-icon">🎙️</span>
                   <span class="mic-wave-pulse"></span>
                 </button>
-                <button id="btn-voice-lang-chip" class="input-ctrl-chip" title="Toggle Recognition Language: English (EN) / தமிழ் (TA)" type="button">
-                  <span id="voice-lang-label">EN</span>
+                <button id="btn-voice-lang-chip" class="input-ctrl-chip" title="Toggle Recognition Language: AUTO (EN+TA) / EN / தமிழ் (TA)" type="button">
+                  <span id="voice-lang-label">EN+TA</span>
                 </button>
                 <button id="btn-auto-send-chip" class="input-ctrl-chip chip-off" title="Toggle Auto-Transmit: MANUAL / AUTO" type="button">
                   <span id="auto-send-label">MANUAL</span>
@@ -772,6 +773,6 @@
     </div>
   </div>
 
-  <script src="/static/js/hud.js?v=5.7"></script>
+  <script src="/static/js/hud.js?v=5.8"></script>
 </body>
 </html>

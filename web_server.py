@@ -334,13 +334,16 @@ async def get_voice_status():
 
 
 @app.post("/api/voice/transcribe")
-async def voice_transcribe(audio: UploadFile = File(...), lang: str = Form("en")):
+async def voice_transcribe(audio: UploadFile = File(...), lang: str = Form("auto")):
     """
-    100% Local Offline Speech Recognition using faster-whisper.
-    Zero cloud dependencies. Works completely offline and inside Brave/Firefox/Chrome/Edge.
+    Hybrid High-Accuracy Speech Recognition supporting English, Tamil, and Bilingual (EN+TA).
+    Uses Google Speech Recognition (en-IN / ta-IN) when online for high Tamil/English accuracy
+    across all browsers (including Brave/Firefox/Edge/Chrome), with automatic offline
+    faster-whisper fallback.
     """
     import io
     import wave
+    from concurrent.futures import ThreadPoolExecutor
     import numpy as np
 
     content = await audio.read()
@@ -366,8 +369,11 @@ async def voice_transcribe(audio: UploadFile = File(...), lang: str = Form("en")
         if n_channels > 1:
             samples = samples.reshape(-1, n_channels).mean(axis=1)
 
+        if len(samples) == 0:
+            return {"status": "success", "text": "", "language": lang, "engine": "none"}
+
         # Resample to 16000 Hz if recorded at 44.1k / 48k
-        if framerate != 16000 and len(samples) > 0:
+        if framerate != 16000:
             target_len = int(len(samples) * 16000 / framerate)
             samples = np.interp(
                 np.linspace(0, len(samples), target_len, endpoint=False),
@@ -375,39 +381,115 @@ async def voice_transcribe(audio: UploadFile = File(...), lang: str = Form("en")
                 samples
             ).astype(np.float32)
 
-        model = get_whisper_model()
-        if not model:
-            return {"status": "error", "message": "Whisper offline model not available on host"}
+        # Peak-normalize quiet microphone captures while skipping pure silence
+        peak = float(np.max(np.abs(samples)))
+        if peak < 0.002:
+            return {"status": "success", "text": "", "language": lang, "engine": "silence_gate"}
+        if peak < 0.55:
+            gain = min(14.0, 0.7 / peak)
+            samples = np.clip(samples * gain, -1.0, 1.0).astype(np.float32)
 
-        whisper_lang = None
-        if lang in ("en", "en-IN", "en-US", "en-GB"):
-            whisper_lang = "en"
-        elif lang in ("ta", "ta-IN"):
-            whisper_lang = "ta"
+        norm_lang = (lang or "auto").strip().lower()
+        is_auto = norm_lang in ("auto", "en-ta", "bilingual", "")
+        is_tamil = norm_lang.startswith("ta")
 
-        # Transcribe in separate thread to keep asyncio event loop responsive
+        # Re-encode clean 16kHz PCM WAV for Google SpeechRecognition
+        norm_pcm = (samples * 32767.0).astype(np.int16).tobytes()
+        wav_buf = io.BytesIO()
+        with wave.open(wav_buf, "wb") as out_wf:
+            out_wf.setnchannels(1)
+            out_wf.setsampwidth(2)
+            out_wf.setframerate(16000)
+            out_wf.writeframes(norm_pcm)
+        norm_wav_bytes = wav_buf.getvalue()
+
+        def _google_sr_single(lang_code: str):
+            import speech_recognition as sr
+            rec = sr.Recognizer()
+            with sr.AudioFile(io.BytesIO(norm_wav_bytes)) as src:
+                audio_data = rec.record(src)
+            try:
+                raw = rec.recognize_google(audio_data, language=lang_code, show_all=True)
+                if isinstance(raw, dict) and raw.get("alternative"):
+                    best = raw["alternative"][0]
+                    conf = best.get("confidence")
+                    # Google omits 'confidence' on top single final candidates; treat as high confidence
+                    score = float(conf) if conf is not None else 0.90
+                    return (best.get("transcript", "").strip(), score, False)
+                return ("", 0.0, False)
+            except sr.UnknownValueError:
+                return ("", 0.0, False)
+
         def _run_transcribe():
+            # Tier 1: High-accuracy Google ASR for Tamil + Indian English / Tanglish when online
+            if is_online():
+                try:
+                    if is_auto:
+                        with ThreadPoolExecutor(max_workers=2) as pool:
+                            f_en = pool.submit(_google_sr_single, "en-IN")
+                            f_ta = pool.submit(_google_sr_single, "ta-IN")
+                            en_txt, en_conf, en_err = f_en.result(timeout=8)
+                            ta_txt, ta_conf, ta_err = f_ta.result(timeout=8)
+
+                        if en_txt and ta_txt:
+                            en_words = len(en_txt.split())
+                            ta_words = len(ta_txt.split())
+                            if en_words >= ta_words + 2 and en_conf >= 0.80:
+                                return en_txt, "en-IN", False, "google-asr/en-IN"
+                            if ta_words >= en_words + 2 and ta_conf >= 0.80:
+                                return ta_txt, "ta-IN", False, "google-asr/ta-IN"
+                            if ta_conf > en_conf + 0.03:
+                                return ta_txt, "ta-IN", False, "google-asr/ta-IN"
+                            return en_txt, "en-IN", False, "google-asr/en-IN"
+                        if ta_txt:
+                            return ta_txt, "ta-IN", False, "google-asr/ta-IN"
+                        if en_txt:
+                            return en_txt, "en-IN", False, "google-asr/en-IN"
+                        if not en_err and not ta_err:
+                            return "", lang, False, "google-asr/no-speech"
+                    else:
+                        sr_lang = "ta-IN" if is_tamil else (lang if "-" in lang else "en-IN")
+                        txt, _, had_err = _google_sr_single(sr_lang)
+                        if txt:
+                            return txt, sr_lang, False, f"google-asr/{sr_lang}"
+                        if not had_err:
+                            return "", sr_lang, False, f"google-asr/{sr_lang}/no-speech"
+                except Exception as sr_err:
+                    print(f"[!] Google SR fallback notice: {sr_err}")
+
+            # Tier 2: 100% Offline faster-whisper fallback (when offline or Google ASR unreachable)
+            model = get_whisper_model()
+            if not model:
+                return "", lang, True, "unavailable"
+
+            whisper_lang = None if is_auto else ("ta" if is_tamil else "en")
             segments, info = model.transcribe(
                 samples,
                 language=whisper_lang,
-                beam_size=1,
+                beam_size=2,
                 temperature=0.0,
+                condition_on_previous_text=False,
+                no_speech_threshold=0.6,
                 vad_filter=True,
+                vad_parameters={"threshold": 0.35, "min_silence_duration_ms": 400},
             )
             raw_text = " ".join(s.text.strip() for s in segments).strip()
-            return raw_text, info.language
+            return raw_text, (info.language or lang), True, "faster-whisper/tiny"
 
-        transcribed_text, detected_lang = await asyncio.to_thread(_run_transcribe)
+        transcribed_text, detected_lang, used_offline, engine_used = await asyncio.to_thread(_run_transcribe)
+        if engine_used == "unavailable":
+            return {"status": "error", "message": "No speech recognition engine available on host"}
+
         return {
             "status": "success",
             "text": transcribed_text,
             "language": detected_lang or lang,
-            "offline": True,
-            "engine": "faster-whisper/tiny"
+            "offline": used_offline,
+            "engine": engine_used
         }
 
     except Exception as err:
-        print(f"[!] Offline transcribe error: {err}")
+        print(f"[!] Speech transcribe error: {err}")
         return {"status": "error", "message": str(err)}
 
 
