@@ -27,6 +27,7 @@ from core import (
     add_chat_history_message,
     process_user_message_stream,
     is_online,
+    warm_up_clients,
 )
 from tools import execute_system_command
 
@@ -110,14 +111,25 @@ async def get_reminders_api():
     return load_reminders()
 
 
+@app.on_event("startup")
+async def on_startup():
+    """Pre-warms heavy AI clients in the background on server start."""
+    warm_up_clients()
+
+
 @app.post("/api/reminders/save")
 async def save_reminders_api(request: Request):
-    """Saves updated prayer times and custom reminders."""
-    from reminder_tools import save_reminders
+    """Merges and saves updated prayer times, custom reminders, or settings."""
+    from reminder_tools import load_reminders, save_reminders
     try:
-        data = await request.json()
-        ok = save_reminders(data)
-        return {"status": "success" if ok else "error"}
+        patch = await request.json()
+        current = load_reminders()
+        if isinstance(patch, dict):
+            for key in ("prayer_times", "custom_reminders", "settings", "history"):
+                if key in patch:
+                    current[key] = patch[key]
+        ok = save_reminders(current)
+        return {"status": "success" if ok else "error", "data": current}
     except Exception as e:
         return {"status": "error", "message": str(e)}
 
@@ -265,48 +277,60 @@ def get_whisper_model():
 
 @app.get("/api/voice/status")
 async def get_voice_status():
-    """Returns local Python voice engine status (TTS & STT availability)."""
-    tts_available = False
-    stt_available = False
-    whisper_available = False
-    voices_list = []
-    try:
-        import pyttsx3
-        import pythoncom
-        pythoncom.CoInitialize()
-        engine = pyttsx3.init()
-        tts_available = True
-        raw_voices = engine.getProperty("voices") or []
-        for idx, v in enumerate(raw_voices):
-            voices_list.append({
-                "id": str(getattr(v, "id", idx)),
-                "name": str(getattr(v, "name", f"Voice {idx}")),
-                "languages": getattr(v, "languages", [])
-            })
-        engine.stop()
-    except Exception:
-        pass
+    """Returns local Python voice engine status (TTS & STT availability) without blocking event loop."""
+    def _probe_voice():
+        tts_available = False
+        stt_available = False
+        whisper_available = False
+        voices_list = []
+        com_initialized = False
+        try:
+            import pyttsx3
+            import pythoncom
+            pythoncom.CoInitialize()
+            com_initialized = True
+            engine = pyttsx3.init()
+            tts_available = True
+            raw_voices = engine.getProperty("voices") or []
+            for idx, v in enumerate(raw_voices):
+                voices_list.append({
+                    "id": str(getattr(v, "id", idx)),
+                    "name": str(getattr(v, "name", f"Voice {idx}")),
+                    "languages": getattr(v, "languages", [])
+                })
+            engine.stop()
+        except Exception:
+            pass
+        finally:
+            if com_initialized:
+                try:
+                    import pythoncom
+                    pythoncom.CoUninitialize()
+                except Exception:
+                    pass
 
-    try:
-        import speech_recognition as sr
-        stt_available = True
-    except Exception:
-        pass
+        try:
+            import speech_recognition as sr  # noqa: F401
+            stt_available = True
+        except Exception:
+            pass
 
-    try:
-        whisper_available = get_whisper_model() is not None
-    except Exception:
-        pass
+        try:
+            whisper_available = get_whisper_model() is not None
+        except Exception:
+            pass
 
-    return {
-        "status": "online",
-        "tts_available": tts_available,
-        "stt_available": stt_available,
-        "whisper_available": whisper_available,
-        "offline_stt": whisper_available,
-        "engine": "pyttsx3/sapi5" if tts_available else "none",
-        "voices": voices_list
-    }
+        return {
+            "status": "online",
+            "tts_available": tts_available,
+            "stt_available": stt_available,
+            "whisper_available": whisper_available,
+            "offline_stt": whisper_available,
+            "engine": "pyttsx3/sapi5" if tts_available else "none",
+            "voices": voices_list
+        }
+
+    return await asyncio.to_thread(_probe_voice)
 
 
 @app.post("/api/voice/transcribe")
@@ -405,10 +429,12 @@ async def voice_speak(req: VoiceSpeakRequest):
         return {"status": "error", "message": "Text is empty after markdown cleaning"}
 
     def _speak_worker(clean_text: str, voice_idx: int, rate: int):
+        com_initialized = False
         try:
             import pyttsx3
             import pythoncom
             pythoncom.CoInitialize()
+            com_initialized = True
             engine = pyttsx3.init()
             engine.setProperty("rate", rate)
             voices = engine.getProperty("voices") or []
@@ -419,6 +445,13 @@ async def voice_speak(req: VoiceSpeakRequest):
             engine.stop()
         except Exception as err:
             print(f"[!] pyttsx3 background speech error: {err}")
+        finally:
+            if com_initialized:
+                try:
+                    import pythoncom
+                    pythoncom.CoUninitialize()
+                except Exception:
+                    pass
 
     t = threading.Thread(target=_speak_worker, args=(clean, req.voice_index, req.rate), daemon=True)
     t.start()
@@ -447,14 +480,14 @@ class ConnectionManager:
         self._locks.pop(websocket, None)
         # If all browser windows/tabs closed after at least one connected session, schedule auto-shutdown
         if self._has_had_connection and len(self.active_connections) == 0:
-            self.schedule_shutdown(delay=4.0)
+            self.schedule_shutdown(delay=12.0)
 
     def cancel_shutdown_timer(self):
         if self._shutdown_task and not self._shutdown_task.done():
             self._shutdown_task.cancel()
             self._shutdown_task = None
 
-    def schedule_shutdown(self, delay: float = 4.0):
+    def schedule_shutdown(self, delay: float = 12.0):
         self.cancel_shutdown_timer()
         try:
             loop = asyncio.get_running_loop()
@@ -499,8 +532,8 @@ manager = ConnectionManager()
 @app.post("/api/system/client-exit")
 async def client_exit():
     """Triggered via navigator.sendBeacon when HUD window/tab unloads."""
-    if manager._has_had_connection and len(manager.active_connections) <= 1:
-        manager.schedule_shutdown(delay=3.5)
+    if manager._has_had_connection and len(manager.active_connections) == 0:
+        manager.schedule_shutdown(delay=10.0)
     return {"status": "closing"}
 
 
@@ -545,7 +578,11 @@ async def websocket_endpoint(websocket: WebSocket):
                     from system_tools import show_desktop_notification
                     due_list = await asyncio.to_thread(check_due_reminders)
                     for due in due_list:
-                        show_desktop_notification(due.get("title", "KIRAHT Reminder"), due.get("message", "Time for prayer"))
+                        await asyncio.to_thread(
+                            show_desktop_notification,
+                            due.get("title", "KIRAHT Reminder"),
+                            due.get("message", "Time for prayer"),
+                        )
                         await manager.send_json(websocket, {
                             "type": "reminder_alert",
                             "reminder": due
@@ -831,13 +868,22 @@ def run_server(host: str = "127.0.0.1", port: int = 8000):
     except Exception as hk_err:
         print(f"[!] Global hotkeys warning: {hk_err}")
     threading.Thread(target=_auto_open_browser, args=(url,), daemon=True).start()
+    dev_reload = os.getenv("KIRAHT_DEV_RELOAD", "0").strip() == "1"
+    uvicorn_kwargs: Dict[str, Any] = {
+        "host": host,
+        "port": port,
+        "log_level": "warning",
+    }
+    if dev_reload:
+        uvicorn_kwargs["reload"] = True
+        uvicorn_kwargs["reload_includes"] = ["*.py"]
     try:
-        uvicorn.run("web_server:app", host=host, port=port, log_level="warning", reload=True)
+        uvicorn.run("web_server:app", **uvicorn_kwargs)
     except OSError as err:
         if "10048" in str(err):
             print(f"\n[!] Port {port} is occupied. Attempting cleanup and retry...")
             free_port(port)
-            uvicorn.run("web_server:app", host=host, port=port, log_level="warning", reload=True)
+            uvicorn.run("web_server:app", **uvicorn_kwargs)
         else:
             raise err
 

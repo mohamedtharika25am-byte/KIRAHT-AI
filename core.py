@@ -16,6 +16,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -76,6 +77,10 @@ _CACHED_OLLAMA_HOST: str = ""
 
 _IS_REFRESHING_WIFI = False
 _IS_REFRESHING_PING = False
+_IS_WARMING_GEMINI = False
+_CHAT_HISTORY_LOCK = threading.RLock()
+_MODEL_COOLDOWN: Dict[str, float] = {}
+_MODEL_COOLDOWN_SECONDS = 300.0
 
 
 def _bg_refresh_wifi():
@@ -248,42 +253,47 @@ def build_system_prompt(memory: dict) -> str:
 # =====================================================================
 def load_chat_history() -> List[Dict[str, Any]]:
     """Loads past conversation messages from chat_history.json."""
-    if not os.path.exists(CHAT_HISTORY_FILE):
-        return []
-    try:
-        with open(CHAT_HISTORY_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            if isinstance(data, list):
-                return data
+    with _CHAT_HISTORY_LOCK:
+        if not os.path.exists(CHAT_HISTORY_FILE):
             return []
-    except Exception:
-        return []
+        try:
+            with open(CHAT_HISTORY_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, list):
+                    return data
+                return []
+        except Exception:
+            return []
 
 
 def save_chat_history(messages: List[Dict[str, Any]]) -> None:
-    """Saves conversation messages to chat_history.json (limits to last 100 messages)."""
-    try:
-        # Keep last 500 messages for fast startup while retaining ample context
-        trimmed = messages[-500:]
-        with open(CHAT_HISTORY_FILE, "w", encoding="utf-8") as f:
-            json.dump(trimmed, f, indent=2, ensure_ascii=False)
-    except Exception as err:
-        print(f"[!] Warning: Failed to save chat history: {err}")
+    """Saves conversation messages to chat_history.json atomically (limits to last 500 messages)."""
+    with _CHAT_HISTORY_LOCK:
+        try:
+            # Keep last 500 messages for fast startup while retaining ample context
+            trimmed = messages[-500:]
+            tmp_file = CHAT_HISTORY_FILE + ".tmp"
+            with open(tmp_file, "w", encoding="utf-8") as f:
+                json.dump(trimmed, f, indent=2, ensure_ascii=False)
+            os.replace(tmp_file, CHAT_HISTORY_FILE)
+        except Exception as err:
+            print(f"[!] Warning: Failed to save chat history: {err}")
 
 
 def add_chat_history_message(role: str, content: str, meta: Optional[dict] = None) -> Dict[str, Any]:
-    """Appends a new message to chat_history.json and returns the record."""
-    history = load_chat_history()
-    timestamp = datetime.datetime.now().strftime("%I:%M %p")
-    msg = {
-        "role": role,
-        "content": content,
-        "timestamp": timestamp,
-        "meta": meta or {}
-    }
-    history.append(msg)
-    save_chat_history(history)
-    return msg
+    """Appends a new message to chat_history.json atomically and returns the record."""
+    with _CHAT_HISTORY_LOCK:
+        history = load_chat_history()
+        timestamp = datetime.datetime.now().strftime("%I:%M %p")
+        msg = {
+            "role": role,
+            "content": content,
+            "timestamp": timestamp,
+            "meta": meta or {}
+        }
+        history.append(msg)
+        save_chat_history(history)
+        return msg
 
 
 def clear_chat_history() -> None:
@@ -457,19 +467,23 @@ def get_system_telemetry() -> Dict[str, Any]:
     s_minutes, s_seconds = divmod(s_rem, 60)
     session_uptime_str = f"{s_hours}h {s_minutes}m {s_seconds}s" if s_hours > 0 else f"{s_minutes}m {s_seconds}s"
 
-    # Active AI status
-    gemini_client, gemini_model = get_gemini_client()
-    _, ollama_model, _ = get_client_and_model()
+    # Active AI status (avoid blocking telemetry on cold google.genai import)
     load_dotenv()
+    gemini_key_present = bool(os.getenv("GEMINI_API_KEY", "").strip())
+    gemini_model = _resolve_gemini_model()
+    if gemini_key_present and _CACHED_GEMINI_CLIENT is None:
+        warm_up_clients()
+    gemini_ready = gemini_key_present and (_CACHED_GEMINI_CLIENT is not None or online)
+    ollama_model = os.getenv("AI_MODEL", "qwen2.5:3b").strip() or "qwen2.5:3b"
     engine_env = os.getenv("KIRAHT_ENGINE", "auto").strip().lower()
-    if engine_env == "gemini" and gemini_client and online:
+    if engine_env == "gemini" and gemini_ready and online:
         ai_engine = f"Gemini Cloud ({gemini_model})"
         ai_provider = "Google Gemini"
     elif engine_env == "ollama":
         ai_engine = f"Local Ollama ({ollama_model})"
         ai_provider = "Local Ollama"
     else:
-        ai_engine = f"Gemini Cloud ({gemini_model})" if (gemini_client and online) else f"Local Ollama ({ollama_model})"
+        ai_engine = f"Gemini Cloud ({gemini_model})" if (gemini_ready and online) else f"Local Ollama ({ollama_model})"
         ai_provider = "Hybrid (Cloud/Local)"
 
     core_model_name = os.getenv("AI_MODEL", "qwen2.5:3b").strip() or "qwen2.5:3b"
@@ -596,16 +610,64 @@ def get_client_and_model():
     return client, model, host
 
 
+def _resolve_gemini_model() -> str:
+    """Resolves the configured Gemini model name with legacy alias mapping."""
+    raw_model = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite").strip() or "gemini-3.1-flash-lite"
+    if raw_model in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-2.5-flash-lite"):
+        return "gemini-3.1-flash-lite"
+    return raw_model
+
+
+def _get_gemini_fallback_models(primary_model: str) -> List[str]:
+    """Returns deduplicated Gemini model candidates ordered from healthy primary to fallbacks."""
+    candidates = [
+        primary_model,
+        "gemini-3-flash-preview",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-flash-lite-latest",
+    ]
+    seen = set()
+    ordered: List[str] = []
+    for m in candidates:
+        if m and m not in seen:
+            seen.add(m)
+            ordered.append(m)
+
+    now_ts = time.time()
+    healthy = [m for m in ordered if _MODEL_COOLDOWN.get(m, 0.0) <= now_ts]
+    cooling = [m for m in ordered if m not in healthy]
+    return healthy + cooling
+
+
+def _bg_warm_gemini() -> None:
+    global _IS_WARMING_GEMINI
+    try:
+        get_gemini_client()
+    except Exception:
+        pass
+    finally:
+        _IS_WARMING_GEMINI = False
+
+
+def warm_up_clients() -> None:
+    """Pre-imports and initializes Gemini client in a background thread so first requests don't stall."""
+    global _IS_WARMING_GEMINI
+    if _CACHED_GEMINI_CLIENT is not None or _IS_WARMING_GEMINI:
+        return
+    load_dotenv()
+    if not os.getenv("GEMINI_API_KEY", "").strip():
+        return
+    _IS_WARMING_GEMINI = True
+    threading.Thread(target=_bg_warm_gemini, daemon=True).start()
+
+
 def get_gemini_client():
     """Initializes and caches Google GenAI client if GEMINI_API_KEY is configured in .env."""
     global _CACHED_GEMINI_CLIENT, _CACHED_GEMINI_KEY
     load_dotenv()
     key = os.getenv("GEMINI_API_KEY", "").strip()
-    raw_model = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite").strip() or "gemini-3.1-flash-lite"
-    if raw_model in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-2.5-flash-lite"):
-        model = "gemini-3.1-flash-lite"
-    else:
-        model = raw_model
+    model = _resolve_gemini_model()
 
     if not key:
         return None, model
@@ -1763,46 +1825,62 @@ async def process_user_message_stream(
     messages.append({"role": "user", "content": prompt_with_context})
 
     # 5. Dual-Engine Generation (Gemini Cloud preferred if online, else Ollama)
-    gemini_client, gemini_model = get_gemini_client()
-    ollama_client, ollama_model, ollama_host = get_client_and_model()
+    gemini_client, gemini_model = await asyncio.to_thread(get_gemini_client)
+    ollama_client, ollama_model, ollama_host = await asyncio.to_thread(get_client_and_model)
 
     load_dotenv()
     engine_preference = os.getenv("KIRAHT_ENGINE", "auto").strip().lower()
-    use_gemini = (engine_preference in ("gemini", "auto")) and gemini_client and is_online()
+    use_gemini = bool((engine_preference in ("gemini", "auto")) and gemini_client and is_online())
 
     full_reply_chunks: List[str] = []
+    target_model = gemini_model
+    gemini_attempted = False
+    gemini_succeeded = False
+    last_gemini_err = None
+
+    def _build_gemini_prompt() -> str:
+        contents = []
+        for m in messages[1:]:
+            role = "User" if m["role"] == "user" else "Assistant"
+            contents.append(f"{role}: {m['content']}")
+        return f"{system_prompt}\n\n" + "\n\n".join(contents)
 
     if use_gemini:
-        yield {"type": "status", "state": "RESPONDING", "detail": f"Generating with Gemini ({gemini_model})"}
-        yield {"type": "activity", "actor": "KIRAHT", "action": "Model Inference", "detail": f"Google Gemini Cloud: {gemini_model}"}
+        gemini_attempted = True
+        full_prompt = _build_gemini_prompt()
+        fallback_models = _get_gemini_fallback_models(gemini_model)
 
-        target_model = gemini_model
-        if target_model in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"):
-            target_model = "gemini-3.1-flash-lite"
+        for idx, candidate_model in enumerate(fallback_models):
+            target_model = candidate_model
+            yield {"type": "status", "state": "RESPONDING", "detail": f"Generating with Gemini ({candidate_model})"}
+            yield {"type": "activity", "actor": "KIRAHT", "action": "Model Inference", "detail": f"Google Gemini Cloud: {candidate_model}"}
+            try:
+                stream_resp = await asyncio.to_thread(
+                    gemini_client.models.generate_content_stream,
+                    model=candidate_model,
+                    contents=full_prompt,
+                )
 
-        try:
-            # Build clean prompt string for Gemini
-            contents = []
-            for m in messages[1:]:
-                role = "User" if m["role"] == "user" else "Assistant"
-                contents.append(f"{role}: {m['content']}")
-            full_prompt = f"{system_prompt}\n\n" + "\n\n".join(contents)
+                for chunk in stream_resp:
+                    txt = chunk.text or ""
+                    if txt:
+                        full_reply_chunks.append(txt)
+                        yield {"type": "chunk", "text": txt}
+                        await asyncio.sleep(0.005)
 
-            stream_resp = await asyncio.to_thread(
-                gemini_client.models.generate_content_stream,
-                model=target_model,
-                contents=full_prompt,
-            )
+                gemini_succeeded = True
+                break
+            except Exception as gem_err:
+                last_gemini_err = gem_err
+                _MODEL_COOLDOWN[candidate_model] = time.time() + _MODEL_COOLDOWN_SECONDS
+                # If partial chunks were already streamed, don't duplicate from another model
+                if full_reply_chunks:
+                    gemini_succeeded = True
+                    break
+                next_info = f" -> trying {fallback_models[idx + 1]}" if idx + 1 < len(fallback_models) else " -> falling back to Ollama"
+                yield {"type": "activity", "actor": "System", "action": "Gemini Fallback", "detail": f"{candidate_model}: {str(gem_err)[:70]}{next_info}"}
 
-            for chunk in stream_resp:
-                txt = chunk.text or ""
-                if txt:
-                    full_reply_chunks.append(txt)
-                    yield {"type": "chunk", "text": txt}
-                    await asyncio.sleep(0.005)
-
-        except Exception as gem_err:
-            yield {"type": "activity", "actor": "System", "action": "Gemini Fallback", "detail": f"{gem_err}"}
+        if not gemini_succeeded:
             use_gemini = False
 
     if not use_gemini:
@@ -1841,35 +1919,42 @@ async def process_user_message_stream(
                 await asyncio.sleep(0.005)
 
         except Exception as o_err:
-            # If Ollama is offline/failed, but Gemini is available and online, smoothly fallback to Gemini Cloud
-            if gemini_client and is_online():
+            # Only fall back to Gemini if Gemini wasn't already tried and failed this turn
+            if not gemini_attempted and gemini_client and is_online():
+                gemini_attempted = True
                 yield {"type": "activity", "actor": "System", "action": "Auto Fallback", "detail": "Local Ollama offline; switching to Gemini Cloud"}
-                yield {"type": "status", "state": "RESPONDING", "detail": f"Generating with Gemini Cloud ({gemini_model})"}
-                try:
-                    contents = []
-                    for m in messages[1:]:
-                        role = "User" if m["role"] == "user" else "Assistant"
-                        contents.append(f"{role}: {m['content']}")
-                    full_prompt = f"{system_prompt}\n\n" + "\n\n".join(contents)
-                    target_model = gemini_model if gemini_model not in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash") else "gemini-3.1-flash-lite"
-                    stream_resp = await asyncio.to_thread(
-                        gemini_client.models.generate_content_stream,
-                        model=target_model,
-                        contents=full_prompt,
-                    )
-                    for chunk in stream_resp:
-                        txt = chunk.text or ""
-                        if txt:
-                            full_reply_chunks.append(txt)
-                            yield {"type": "chunk", "text": txt}
-                            await asyncio.sleep(0.005)
-                    use_gemini = True
-                except Exception as gem_fallback_err:
-                    err_msg = f"{call_me}, both local Ollama ({o_err}) and Gemini Cloud ({gem_fallback_err}) are currently unavailable."
-                    yield {"type": "chunk", "text": err_msg}
-                    full_reply_chunks.append(err_msg)
-            else:
-                err_msg = f"{call_me}, error connecting to local Ollama ({o_err}). Ensure 'ollama serve' is running or switch to Gemini Cloud."
+                full_prompt = _build_gemini_prompt()
+                for candidate_model in _get_gemini_fallback_models(gemini_model):
+                    target_model = candidate_model
+                    yield {"type": "status", "state": "RESPONDING", "detail": f"Generating with Gemini Cloud ({candidate_model})"}
+                    try:
+                        stream_resp = await asyncio.to_thread(
+                            gemini_client.models.generate_content_stream,
+                            model=candidate_model,
+                            contents=full_prompt,
+                        )
+                        for chunk in stream_resp:
+                            txt = chunk.text or ""
+                            if txt:
+                                full_reply_chunks.append(txt)
+                                yield {"type": "chunk", "text": txt}
+                                await asyncio.sleep(0.005)
+                        use_gemini = True
+                        gemini_succeeded = True
+                        break
+                    except Exception as gem_fallback_err:
+                        last_gemini_err = gem_fallback_err
+                        _MODEL_COOLDOWN[candidate_model] = time.time() + _MODEL_COOLDOWN_SECONDS
+                        if full_reply_chunks:
+                            use_gemini = True
+                            gemini_succeeded = True
+                            break
+
+            if not gemini_succeeded:
+                if last_gemini_err is not None:
+                    err_msg = f"{call_me}, Gemini Cloud ({last_gemini_err}) and local Ollama ({o_err}) are currently unavailable."
+                else:
+                    err_msg = f"{call_me}, error connecting to local Ollama ({o_err}). Ensure 'ollama serve' is running or switch to Gemini Cloud."
                 yield {"type": "chunk", "text": err_msg}
                 full_reply_chunks.append(err_msg)
 

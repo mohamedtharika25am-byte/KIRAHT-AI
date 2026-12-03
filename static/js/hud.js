@@ -16,6 +16,9 @@
   let ws = null;
   let isConnected = false;
   let reconnectTimeout = null;
+  let reconnectAttempts = 0;
+  let pendingOutboundMessages = [];
+  let offlineNoticeShown = false;
 
   // Streaming State & Word Queue
   let currentStreamingCard = null;
@@ -111,6 +114,8 @@
 
       ws.onopen = function () {
         isConnected = true;
+        reconnectAttempts = 0;
+        offlineNoticeShown = false;
         if (networkDot) networkDot.className = 'status-dot green-pulse';
         if (networkStatusText) {
           networkStatusText.textContent = 'CONNECTING...';
@@ -121,6 +126,13 @@
         if (reconnectTimeout) {
           clearTimeout(reconnectTimeout);
           reconnectTimeout = null;
+        }
+        // Flush any queued directives entered while reconnecting
+        if (pendingOutboundMessages.length > 0) {
+          const queued = pendingOutboundMessages.splice(0, pendingOutboundMessages.length);
+          queued.forEach(function (payload) {
+            sendWebSocket(payload);
+          });
         }
       };
 
@@ -136,6 +148,7 @@
 
       ws.onclose = function () {
         isConnected = false;
+        reconnectAttempts++;
         if (networkDot) {
           networkDot.className = 'status-dot';
           networkDot.style.background = '#ff3366';
@@ -147,6 +160,23 @@
         }
         updateStatus('OFFLINE', 'Connection lost — retrying in 3s...');
         logActivity('System', 'Disconnected', 'Lost link to 127.0.0.1:8000');
+        if (pendingOutboundMessages.length > 0 && reconnectAttempts >= 3 && !offlineNoticeShown) {
+          offlineNoticeShown = true;
+          pendingOutboundMessages = [];
+          if (thinkingCard && thinkingCard.parentNode) {
+            thinkingCard.parentNode.removeChild(thinkingCard);
+          }
+          thinkingCard = null;
+          currentStreamingCard = null;
+          currentStreamingContentEl = null;
+          appendMessageCard(
+            'assistant',
+            '⚠️ **Host Connection Offline**: Unable to reach KIRAHT backend at `127.0.0.1:8000`. Please start the server (`run_web.bat` or `launch_web.py`).',
+            getCurrentTime(),
+            { engine: 'error', source_label: 'HOST OFFLINE' }
+          );
+          scrollToBottom();
+        }
         if (typeof setGeneratingState === 'function') setGeneratingState(false);
         scheduleReconnect();
       };
@@ -227,6 +257,9 @@
 
       case 'reminder_alert':
         renderReminderChatCard(packet.reminder);
+        break;
+
+      case 'pong':
         break;
 
       case 'error':
@@ -999,15 +1032,20 @@
   function handleStreamChunk(chunk) {
     if (!chunk) return;
 
-    // Reset 20-second watchdog timer on every active chunk so active long responses are never cut short
+    // Reset 45-second watchdog timer on every active chunk so active long responses are never cut short
     if (isGenerating && generationWatchdogTimer) {
       clearTimeout(generationWatchdogTimer);
       generationWatchdogTimer = setTimeout(function () {
         if (isGenerating) {
-          console.warn('[HUD] Stream chunk 20s watchdog fired - auto recovering controls');
+          console.warn('[HUD] Stream chunk 45s watchdog fired - auto recovering controls');
+          logActivity('System', 'Watchdog', 'Stream timed out waiting for next token; controls restored');
+          if (thinkingCard && thinkingCard.parentNode) {
+            thinkingCard.parentNode.removeChild(thinkingCard);
+            thinkingCard = null;
+          }
           setGeneratingState(false);
         }
-      }, 20000);
+      }, 45000);
     }
 
     // Seamlessly transition from Gemini-style thinking dots to real streamed tokens
@@ -1617,12 +1655,6 @@
     // Trigger sci-fi "FAAAH" uplink sound immediately on enter/transmit
     playTransmitFaahSound();
 
-    if (!isConnected) {
-      logActivity('System', 'Warning', 'Not connected to backend. Reconnecting...');
-      initWebSocket();
-      return;
-    }
-
     // Immediately render user message card with avatar optimistically (Point 9)
     const nowTime = getCurrentTime();
     appendMessageCard('user', text, nowTime);
@@ -1652,7 +1684,14 @@
     setVoicePipelineState('processing', 'TACTICAL SYNAPSE • DISPATCHING');
 
     logActivity('User', 'Transmit', text.length > 50 ? text.substring(0, 47) + '...' : text);
-    sendWebSocket({ type: 'chat', message: text });
+    if (!isConnected || !sendWebSocket({ type: 'chat', message: text })) {
+      pendingOutboundMessages.push({ type: 'chat', message: text });
+      updateStatus('CONNECTING', 'Reconnecting to KIRAHT Core...');
+      logActivity('System', 'Queued', 'Directive queued until WebSocket reconnects...');
+      if (!ws || ws.readyState === WebSocket.CLOSED) {
+        initWebSocket();
+      }
+    }
   }
 
   if (btnSend) btnSend.addEventListener('click', sendMessage);
@@ -1795,11 +1834,11 @@
   function syncTranscriptWithHistory() {
     if (!voiceTranscriptList) return;
     voiceTranscriptList.innerHTML = '';
-    const cards = chatViewport ? chatViewport.querySelectorAll('.msg-card') : [];
+    const cards = chatViewport ? chatViewport.querySelectorAll('.message-card') : [];
     cards.forEach(card => {
-      const isUser = card.classList.contains('user');
-      const textEl = card.querySelector('.msg-text');
-      const timeEl = card.querySelector('.msg-timestamp');
+      const isUser = card.classList.contains('user-card');
+      const textEl = card.querySelector('.message-content');
+      const timeEl = card.querySelector('.message-timestamp');
       if (textEl && textEl.textContent.trim()) {
         const text = textEl.textContent.trim();
         const time = timeEl ? timeEl.textContent.trim() : getCurrentTime();
@@ -2678,7 +2717,7 @@
       btnCentralMic.classList.remove('active');
       if (centralMicText) centralMicText.textContent = 'MIC STANDBY';
     }
-    if (chatInput) chatInput.placeholder = 'Type a message, system command, QR link, calculation, or question...';
+    if (chatInput) chatInput.placeholder = 'Directive or question...';
 
     if (offlineProcessor) {
       try { offlineProcessor.disconnect(); } catch (e) {}
@@ -3001,7 +3040,7 @@
     if (!isGenerating && (!window.speechSynthesis || !window.speechSynthesis.speaking)) {
       setVoicePipelineState('idle');
     }
-    if (chatInput) chatInput.placeholder = 'Type a message, system command, QR link, calculation, or question...';
+    if (chatInput) chatInput.placeholder = 'Directive or question...';
     if (userSpeechStatus) {
       userSpeechStatus.textContent = 'IDLE';
       userSpeechStatus.className = 'speech-live-tag';
@@ -3681,7 +3720,9 @@
       });
       if (resp.ok) {
         const res = await resp.json();
-        activeRemindersData = res.data;
+        if (res && res.data) {
+          activeRemindersData = res.data;
+        }
         if (btnSavePrayers) {
           btnSavePrayers.textContent = '✅ SAVED SUCCESSFULLY';
           btnSavePrayers.style.background = 'rgba(0, 255, 136, 0.25)';
@@ -3737,8 +3778,12 @@
       });
       if (resp.ok) {
         const res = await resp.json();
-        activeRemindersData = res.data;
-        renderCustomReminders(activeRemindersData.custom_reminders || []);
+        if (res && res.data) {
+          activeRemindersData = res.data;
+        } else if (activeRemindersData) {
+          activeRemindersData.custom_reminders = curList;
+        }
+        renderCustomReminders((activeRemindersData && activeRemindersData.custom_reminders) || curList);
         newRemTitle.value = '';
         logActivity('System', 'New Reminder', `${title} at ${time}`);
       }
@@ -3765,8 +3810,12 @@
       });
       if (resp.ok) {
         const res = await resp.json();
-        activeRemindersData = res.data;
-        renderCustomReminders(activeRemindersData.custom_reminders || []);
+        if (res && res.data) {
+          activeRemindersData = res.data;
+        } else if (activeRemindersData) {
+          activeRemindersData.custom_reminders = updated;
+        }
+        renderCustomReminders((activeRemindersData && activeRemindersData.custom_reminders) || updated);
       }
     } catch (err) {
       console.warn('[HUD] Failed deleting reminder:', err);
