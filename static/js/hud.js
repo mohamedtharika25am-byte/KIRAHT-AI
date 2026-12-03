@@ -2598,17 +2598,56 @@
 
   // 8. Dual-Engine Speech Recognition (Hybrid Tamil + English Backend + Web Speech)
   let activeSpeechEngine = localStorage.getItem('kiraht_speech_engine') || 'offline';
+  let selectedMicDeviceId = localStorage.getItem('kiraht_mic_device_id') || 'auto';
   let offlineAudioStream = null;
   let offlineAudioContext = null;
+  let offlineAudioSource = null;
   let offlineProcessor = null;
   let offlineZeroGain = null;
   let offlineAudioChunks = [];
   let isOfflineRecording = false;
+  let isStartingMic = false;
   let lastAudioVolumeTime = 0;
   let hasDetectedSpeech = false;
-  let offlineNoiseFloor = 0.004;
   let offlineFrameCount = 0;
+  let offlineZeroFrames = 0;
   let offlineMaxTimer = null;
+
+  async function populateMicDeviceSelect() {
+    const micSelect = document.getElementById('voice-mic-select');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const inputs = devices.filter(d => d.kind === 'audioinput');
+      if (micSelect) {
+        const prev = selectedMicDeviceId || 'auto';
+        micSelect.innerHTML = '<option value="auto">🎙️ Mic: Auto (Hardware)</option>';
+        inputs.forEach((dev, idx) => {
+          const opt = document.createElement('option');
+          opt.value = dev.deviceId;
+          opt.textContent = `🎙️ ${dev.label || ('Microphone ' + (idx + 1))}`;
+          micSelect.appendChild(opt);
+        });
+        micSelect.value = Array.from(micSelect.options).some(o => o.value === prev) ? prev : 'auto';
+      }
+      return inputs;
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function findPreferredHardwareMic(inputs, currentLabel = '') {
+    if (!inputs || !inputs.length) return null;
+    const isVirtualLabel = (lbl) => /virtual|audiorelay|vb-audio|cable|voicemeeter|stereo mix/i.test(lbl || '');
+    const realMics = inputs.filter(d => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications' && !isVirtualLabel(d.label));
+    if (!realMics.length) return null;
+    // Prefer Microphone Array / Realtek / USB / Headset over generic mappers
+    const preferred = realMics.find(d => /microphone array|realtek|headset|usb|internal/i.test(d.label || '')) || realMics[0];
+    if (preferred && (!currentLabel || isVirtualLabel(currentLabel))) {
+      return preferred;
+    }
+    return preferred;
+  }
 
   function encodeWAV(samples, sampleRate) {
     const targetSampleRate = 16000;
@@ -2673,36 +2712,67 @@
     return new Blob([buffer], { type: 'audio/wav' });
   }
 
-  async function startOfflineMicRecording() {
+  async function startOfflineMicRecording(overrideDeviceId = null) {
+    if (isStartingMic || isOfflineRecording) return;
+    isStartingMic = true;
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         showVoiceToast('⚠️ Microphone access not supported by this browser.', 'error');
         return;
       }
 
-      isOfflineRecording = true;
-      isListening = true;
       offlineAudioChunks = [];
       hasDetectedSpeech = false;
-      offlineNoiseFloor = 0.004;
       offlineFrameCount = 0;
+      offlineZeroFrames = 0;
       lastAudioVolumeTime = Date.now();
       if (offlineMaxTimer) {
         clearTimeout(offlineMaxTimer);
         offlineMaxTimer = null;
       }
 
-      offlineAudioStream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        video: false
-      });
+      const targetDevice = overrideDeviceId || (selectedMicDeviceId && selectedMicDeviceId !== 'auto' ? selectedMicDeviceId : null);
+      const audioConstraints = targetDevice
+        ? { deviceId: { exact: targetDevice }, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        : { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+
+      try {
+        offlineAudioStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints, video: false });
+      } catch (constraintErr) {
+        // Fallback to default device if exact saved device is unplugged
+        offlineAudioStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      }
+
+      const activeTrack = offlineAudioStream.getAudioTracks()[0];
+      const activeLabel = activeTrack ? (activeTrack.label || '') : '';
+      const inputs = await populateMicDeviceSelect();
+
+      // Auto-switch away from silent Virtual Mic (e.g. AudioRelay) to real hardware mic when in Auto mode
+      if (!overrideDeviceId && (!selectedMicDeviceId || selectedMicDeviceId === 'auto')) {
+        if (/virtual|audiorelay|vb-audio|cable|voicemeeter|stereo mix/i.test(activeLabel)) {
+          const hwMic = findPreferredHardwareMic(inputs, activeLabel);
+          if (hwMic) {
+            try { offlineAudioStream.getTracks().forEach(t => t.stop()); } catch (e) {}
+            offlineAudioStream = await navigator.mediaDevices.getUserMedia({
+              audio: { deviceId: { exact: hwMic.deviceId }, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+              video: false
+            });
+            logActivity('System', 'Mic Auto-Switch', `Switched from "${activeLabel}" to "${hwMic.label}"`);
+            showVoiceToast(`🎙️ Using ${hwMic.label} (instead of Virtual Mic)`, 'info');
+          }
+        }
+      }
+
+      isOfflineRecording = true;
+      isListening = true;
+
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
       offlineAudioContext = new AudioContextClass();
       if (offlineAudioContext.state === 'suspended') {
         await offlineAudioContext.resume();
       }
 
-      const source = offlineAudioContext.createMediaStreamSource(offlineAudioStream);
+      offlineAudioSource = offlineAudioContext.createMediaStreamSource(offlineAudioStream);
       offlineProcessor = offlineAudioContext.createScriptProcessor(4096, 1, 1);
       offlineZeroGain = offlineAudioContext.createGain();
       offlineZeroGain.gain.value = 0;
@@ -2713,37 +2783,66 @@
         offlineAudioChunks.push(new Float32Array(inputData));
         offlineFrameCount++;
 
-        // RMS audio volume detection with adaptive ambient floor
+        // RMS audio volume detection
         let sum = 0;
+        let maxAbs = 0;
         for (let i = 0; i < inputData.length; i++) {
-          sum += inputData[i] * inputData[i];
+          const v = inputData[i];
+          sum += v * v;
+          const a = v < 0 ? -v : v;
+          if (a > maxAbs) maxAbs = a;
         }
         const rms = Math.sqrt(sum / inputData.length);
 
-        if (offlineFrameCount <= 4) {
-          offlineNoiseFloor = Math.min(0.02, (offlineNoiseFloor * 0.6) + (rms * 0.4));
+        if (maxAbs < 0.00001) {
+          offlineZeroFrames++;
+          if (offlineZeroFrames === 12 && !overrideDeviceId && (!selectedMicDeviceId || selectedMicDeviceId === 'auto')) {
+            const curTrack = offlineAudioStream && offlineAudioStream.getAudioTracks()[0];
+            const curDevId = curTrack && curTrack.getSettings ? curTrack.getSettings().deviceId : '';
+            populateMicDeviceSelect().then(function (devs) {
+              const hwMic = findPreferredHardwareMic(devs, curTrack ? curTrack.label : '');
+              if (hwMic && hwMic.deviceId && hwMic.deviceId !== curDevId && isOfflineRecording) {
+                stopOfflineMicRecording(false).then(function () {
+                  showVoiceToast(`🎙️ Default mic was silent — switching to ${hwMic.label}`, 'info');
+                  startOfflineMicRecording(hwMic.deviceId);
+                });
+              }
+            });
+            return;
+          }
+        } else {
+          offlineZeroFrames = 0;
         }
-        const speechThreshold = Math.max(0.008, offlineNoiseFloor * 2.3);
+
+        const speechThreshold = 0.006;
 
         if (rms > speechThreshold) {
           hasDetectedSpeech = true;
           lastAudioVolumeTime = Date.now();
           if (coreStatusText) coreStatusText.textContent = '[VOICE: DETECTING]';
           if (reactorEpicenter) {
-            const scale = 1 + Math.min(rms * 3.0, 0.45);
+            const scale = 1 + Math.min(rms * 3.2, 0.45);
             reactorEpicenter.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`;
+          }
+          if (epicenterPlasmaCore) {
+            const glow = Math.min(90, 24 + rms * 380);
+            epicenterPlasmaCore.style.boxShadow = `0 0 ${glow.toFixed(0)}px rgba(0, 243, 255, 0.9), inset 0 0 22px rgba(0, 255, 170, 0.7)`;
           }
         } else {
           if (coreStatusText && isListening) coreStatusText.textContent = '[VOICE: LISTENING]';
-          // Auto-transcribe after user pauses speaking for 1.35 seconds
-          const durationSec = (offlineAudioChunks.length * 4096) / offlineAudioContext.sampleRate;
-          if (hasDetectedSpeech && durationSec > 1.1 && Date.now() - lastAudioVolumeTime > 1350) {
+          if (reactorEpicenter) {
+            reactorEpicenter.style.transform = 'translate(-50%, -50%) scale(1)';
+          }
+          // Auto-transcribe after user pauses speaking for 1.4 seconds
+          const sr = offlineAudioContext ? offlineAudioContext.sampleRate : 16000;
+          const durationSec = (offlineAudioChunks.length * 4096) / sr;
+          if (hasDetectedSpeech && durationSec > 1.0 && Date.now() - lastAudioVolumeTime > 1400) {
             stopOfflineMicRecording(true);
           }
         }
       };
 
-      source.connect(offlineProcessor);
+      offlineAudioSource.connect(offlineProcessor);
       offlineProcessor.connect(offlineZeroGain);
       offlineZeroGain.connect(offlineAudioContext.destination);
 
@@ -2780,6 +2879,8 @@
       }
       setVoicePipelineState('idle');
       showVoiceToast('⚠️ Microphone blocked or unavailable! Allow mic permission in your browser address bar.', 'error');
+    } finally {
+      isStartingMic = false;
     }
   }
 
@@ -2801,6 +2902,10 @@
 
     const sampleRate = offlineAudioContext ? offlineAudioContext.sampleRate : 16000;
 
+    if (offlineAudioSource) {
+      try { offlineAudioSource.disconnect(); } catch (e) {}
+      offlineAudioSource = null;
+    }
     if (offlineProcessor) {
       try { offlineProcessor.disconnect(); } catch (e) {}
       offlineProcessor = null;
@@ -3204,6 +3309,21 @@
       const label = activeSpeechEngine === 'offline' ? '⚡ 100% Local Offline Whisper' : '🌐 Cloud Web Speech';
       showVoiceToast(`Speech Engine set to: ${label}`, 'success');
       logActivity('User', 'Speech Engine', activeSpeechEngine);
+      if (isListening || isOfflineRecording) {
+        stopMicListening();
+      }
+    });
+  }
+
+  const voiceMicSelect = document.getElementById('voice-mic-select');
+  if (voiceMicSelect) {
+    populateMicDeviceSelect();
+    voiceMicSelect.addEventListener('change', function () {
+      selectedMicDeviceId = this.value || 'auto';
+      localStorage.setItem('kiraht_mic_device_id', selectedMicDeviceId);
+      const label = this.options[this.selectedIndex] ? this.options[this.selectedIndex].textContent : selectedMicDeviceId;
+      showVoiceToast(`🎙️ Mic input set to: ${label}`, 'success');
+      logActivity('User', 'Mic Device', label);
       if (isListening || isOfflineRecording) {
         stopMicListening();
       }
