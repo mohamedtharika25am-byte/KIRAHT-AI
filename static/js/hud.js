@@ -2681,6 +2681,8 @@
   let offlineFrameCount = 0;
   let offlineZeroFrames = 0;
   let offlineMaxTimer = null;
+  let offlineAmbientRms = 0.002;
+  let offlineSpeechStartMs = 0;
 
   async function populateMicDeviceSelect() {
     const micSelect = document.getElementById('voice-mic-select');
@@ -2722,32 +2724,81 @@
     const targetSampleRate = 16000;
     let finalSamples = samples;
 
-    // Resample to 16kHz for ASR
-    if (sampleRate !== targetSampleRate && samples.length > 0) {
+    // 1. Remove DC offset and trim excessive dead silence while keeping 250ms pre/post roll
+    if (samples.length > 0) {
+      let mean = 0;
+      for (let i = 0; i < samples.length; i++) mean += samples[i];
+      mean /= samples.length;
+      const centered = new Float32Array(samples.length);
+      let rawPeak = 0;
+      for (let i = 0; i < samples.length; i++) {
+        const v = samples[i] - mean;
+        centered[i] = v;
+        const av = v < 0 ? -v : v;
+        if (av > rawPeak) rawPeak = av;
+      }
+      const trimThresh = Math.max(0.006, rawPeak * 0.04);
+      let firstActive = -1;
+      let lastActive = -1;
+      for (let i = 0; i < centered.length; i++) {
+        const av = centered[i] < 0 ? -centered[i] : centered[i];
+        if (av > trimThresh) {
+          if (firstActive === -1) firstActive = i;
+          lastActive = i;
+        }
+      }
+      if (firstActive !== -1 && lastActive >= firstActive) {
+        const rollSamples = Math.floor(sampleRate * 0.25);
+        const startIdx = Math.max(0, firstActive - rollSamples);
+        const endIdx = Math.min(centered.length, lastActive + rollSamples);
+        finalSamples = centered.subarray(startIdx, endIdx);
+      } else {
+        finalSamples = centered;
+      }
+    }
+
+    // 2. Anti-aliased box-filter downsampling to 16kHz (preserves crisp cl/t/s/ch consonants)
+    if (sampleRate > targetSampleRate && finalSamples.length > 0) {
       const ratio = sampleRate / targetSampleRate;
-      const newLength = Math.round(samples.length / ratio);
+      const newLength = Math.max(1, Math.floor(finalSamples.length / ratio));
       const resampled = new Float32Array(newLength);
       for (let i = 0; i < newLength; i++) {
-        const index = Math.min(Math.round(i * ratio), samples.length - 1);
-        resampled[i] = samples[index];
+        const start = Math.floor(i * ratio);
+        const end = Math.min(finalSamples.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+        let acc = 0;
+        for (let j = start; j < end; j++) {
+          acc += finalSamples[j];
+        }
+        resampled[i] = acc / (end - start);
+      }
+      finalSamples = resampled;
+    } else if (sampleRate < targetSampleRate && finalSamples.length > 0) {
+      const ratio = sampleRate / targetSampleRate;
+      const newLength = Math.max(1, Math.round(finalSamples.length / ratio));
+      const resampled = new Float32Array(newLength);
+      for (let i = 0; i < newLength; i++) {
+        const pos = i * ratio;
+        const i0 = Math.min(Math.floor(pos), finalSamples.length - 1);
+        const i1 = Math.min(i0 + 1, finalSamples.length - 1);
+        const frac = pos - i0;
+        resampled[i] = finalSamples[i0] * (1 - frac) + finalSamples[i1] * frac;
       }
       finalSamples = resampled;
     }
 
-    // Peak-normalize quiet laptop mics so speech is crystal clear
-    let peak = 0;
+    // 3. Gentle RMS normalization (instead of aggressive 14x peak spike boost) + 200ms zero pad
+    let sumSq = 0;
     for (let i = 0; i < finalSamples.length; i++) {
-      const a = Math.abs(finalSamples[i]);
-      if (a > peak) peak = a;
+      sumSq += finalSamples[i] * finalSamples[i];
     }
-    if (peak > 0.002 && peak < 0.55) {
-      const gain = Math.min(14.0, 0.7 / peak);
-      const boosted = new Float32Array(finalSamples.length);
-      for (let i = 0; i < finalSamples.length; i++) {
-        boosted[i] = Math.max(-1, Math.min(1, finalSamples[i] * gain));
-      }
-      finalSamples = boosted;
+    const rms = finalSamples.length > 0 ? Math.sqrt(sumSq / finalSamples.length) : 0;
+    const padSamples = Math.floor(targetSampleRate * 0.20);
+    const padded = new Float32Array(padSamples * 2 + finalSamples.length);
+    const gain = (rms > 0.0005 && rms < 0.09) ? Math.min(6.0, 0.09 / rms) : 1.0;
+    for (let i = 0; i < finalSamples.length; i++) {
+      padded[padSamples + i] = Math.max(-0.95, Math.min(0.95, finalSamples[i] * gain));
     }
+    finalSamples = padded;
 
     const buffer = new ArrayBuffer(44 + finalSamples.length * 2);
     const view = new DataView(buffer);
@@ -2794,6 +2845,8 @@
       hasDetectedSpeech = false;
       offlineFrameCount = 0;
       offlineZeroFrames = 0;
+      offlineAmbientRms = 0.002;
+      offlineSpeechStartMs = 0;
       lastAudioVolumeTime = Date.now();
       if (offlineMaxTimer) {
         clearTimeout(offlineMaxTimer);
@@ -2883,9 +2936,20 @@
           offlineZeroFrames = 0;
         }
 
-        const speechThreshold = 0.006;
+        // Calibrate baseline ambient room noise over initial frames so fan hum doesn't trigger early
+        if (!hasDetectedSpeech) {
+          if (offlineFrameCount <= 4) {
+            offlineAmbientRms = Math.min(0.02, Math.max(0.001, (offlineAmbientRms * 0.6) + (rms * 0.4)));
+          } else {
+            offlineAmbientRms = Math.min(0.02, (offlineAmbientRms * 0.92) + (rms * 0.08));
+          }
+        }
+        const speechThreshold = Math.max(0.008, offlineAmbientRms * 2.5);
 
         if (rms > speechThreshold) {
+          if (!hasDetectedSpeech) {
+            offlineSpeechStartMs = Date.now();
+          }
           hasDetectedSpeech = true;
           lastAudioVolumeTime = Date.now();
           if (coreStatusText) coreStatusText.textContent = '[VOICE: DETECTING]';
@@ -2902,10 +2966,9 @@
           if (reactorEpicenter) {
             reactorEpicenter.style.transform = 'translate(-50%, -50%) scale(1)';
           }
-          // Auto-transcribe after user pauses speaking for 0.95 seconds
-          const sr = offlineAudioContext ? offlineAudioContext.sampleRate : 16000;
-          const durationSec = (offlineAudioChunks.length * 4096) / sr;
-          if (hasDetectedSpeech && durationSec > 0.85 && Date.now() - lastAudioVolumeTime > 950) {
+          // Auto-transcribe cleanly after user pauses speaking for 1.15s (with minimum 0.45s speech)
+          const speechSpanMs = offlineSpeechStartMs ? (Date.now() - offlineSpeechStartMs) : 0;
+          if (hasDetectedSpeech && speechSpanMs > 450 && Date.now() - lastAudioVolumeTime > 1150) {
             stopOfflineMicRecording(true);
           }
         }
@@ -3039,7 +3102,14 @@
         method: 'POST',
         body: formData,
       });
-      const data = await resp.json();
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      const data = contentType.includes('application/json')
+        ? await resp.json()
+        : { status: 'error', message: (await resp.text()).trim() || `HTTP ${resp.status}` };
+
+      if (!resp.ok) {
+        throw new Error(data.message || `HTTP ${resp.status}`);
+      }
 
       if (data.status === 'success' && data.text && data.text.trim()) {
         const spoken = data.text.trim();
@@ -3081,6 +3151,10 @@
         }
 
       } else {
+        const serverError = (data && data.status === 'error') ? (data.message || 'Voice transcription failed') : '';
+        if (serverError) {
+          throw new Error(serverError);
+        }
         setVoicePipelineState('idle', 'NO SPEECH DETECTED');
         if (userSpeechStatus) {
           userSpeechStatus.textContent = 'READY';

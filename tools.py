@@ -1696,6 +1696,38 @@ def translate_text(query: str, call_me: str = "Sir") -> tuple[bool, str]:
         return True, f"{call_me}, translation service error: {err}"
 
 
+VOICE_ENTITY_PATTERNS = (
+    (r"\byou\s*tube\b", "youtube"),
+    (r"\byou\s*dube\b", "youtube"),
+    (r"\byou\s*dude\b", "youtube"),
+    (r"\byoutude\b", "youtube"),
+    (r"\bu\s*tube\b", "youtube"),
+    (r"\bwhat'?s\s*app\b", "whatsapp"),
+    (r"\bchat\s*g\s*p\s*t\b", "chatgpt"),
+    (r"\bvs\s*code\b", "vscode"),
+    (r"\bvisual\s+studio\s+code\b", "vscode"),
+)
+
+VOICE_ACTION_PATTERNS = (
+    (r"\bcloze\b", "close"),
+    (r"\bclothes\b", "close"),
+    (r"\bklose\b", "close"),
+    (r"\bserch\b", "search"),
+)
+
+
+def normalize_recognized_command(text: str) -> str:
+    """Normalizes common STT spelling splits and misheard app names before intent matching."""
+    raw = (text or "").strip().lower()
+    raw = re.sub(r"[\u2018\u2019]", "'", raw)
+    raw = re.sub(r"\s+", " ", raw)
+    for pattern, replacement in VOICE_ENTITY_PATTERNS:
+        raw = re.sub(pattern, replacement, raw, flags=re.IGNORECASE)
+    for pattern, replacement in VOICE_ACTION_PATTERNS:
+        raw = re.sub(pattern, replacement, raw, flags=re.IGNORECASE)
+    return raw.strip()
+
+
 def clean_voice_command(text: str) -> str:
     """
     Strips conversational prefixes, polite phrases, and assistant wake-words
@@ -1703,7 +1735,7 @@ def clean_voice_command(text: str) -> str:
     Preserves essential command structure for deterministic tool matching.
     Strictly KIRAHT AI identity.
     """
-    raw = (text or "").strip()
+    raw = normalize_recognized_command(text)
     raw = re.sub(r"^[\s,.:;!?-]+", "", raw)
     # Strictly KIRAHT, never Jarvis
     raw = re.sub(r"^(?:hey\s+|hi\s+|hello\s+)?(?:kiraht|kirath|kira)(?:\s+ai)?(?:\s*[,:]|\s+)?", "", raw, flags=re.IGNORECASE)

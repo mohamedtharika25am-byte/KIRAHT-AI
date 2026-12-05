@@ -8,6 +8,7 @@ import asyncio
 import datetime
 import json
 import os
+import re
 import sys
 from typing import Dict, Any, List, Optional
 
@@ -28,6 +29,7 @@ from core import (
     process_user_message_stream,
     is_online,
     warm_up_clients,
+    get_gemini_client,
 )
 from tools import execute_system_command
 
@@ -320,17 +322,152 @@ class VoiceSpeakRequest(BaseModel):
 
 
 _whisper_instance = None
+_whisper_model_name = None
+
+VOICE_ENTITY_REPLACEMENTS = (
+    (r"\byou\s*tube\b", "youtube"),
+    (r"\byou\s*dube\b", "youtube"),
+    (r"\byou\s*,?\s*dude\b", "youtube"),
+    (r"\byoutude\b", "youtube"),
+    (r"\bu\s*tube\b", "youtube"),
+    (r"\bopen\s+panel\b", "open pannu"),
+    (r"\bclose\s+panel\b", "close pannu"),
+    (r"\bpanorow\b", "pannu"),
+    (r"\bpanu\b", "pannu"),
+    (r"\bwhat'?s\s*app\b", "whatsapp"),
+    (r"\bchat\s*g\s*p\s*t\b", "chatgpt"),
+    (r"\bvs\s*code\b", "vscode"),
+    (r"\bwi[\s-]*fi\b", "wifi"),
+)
+VOICE_COMMAND_VERBS = {
+    "open", "close", "search", "play", "pause", "stop", "launch", "start", "send",
+    "call", "message", "lock", "shutdown", "restart", "mute", "unmute", "increase",
+    "decrease", "turn", "switch", "go", "check", "set", "add", "delete", "remind",
+    "pannu", "panna", "mudu", "va", "sollu",
+}
+VOICE_COMMAND_TARGETS = {
+    "youtube", "chrome", "brave", "edge", "google", "gmail", "github", "whatsapp",
+    "spotify", "notepad", "calculator", "vscode", "chatgpt", "volume", "wifi",
+    "bluetooth", "screen", "display", "system", "camera", "microphone", "alarm",
+    "timer", "prayer", "reminder", "settings", "explorer", "terminal",
+}
+TANGLISH_HINT_WORDS = {
+    "pannu", "panna", "pannunga", "panra", "panu", "mudu", "moodu", "va", "sollu",
+    "kaattu", "kattu", "eduthu", "vidu", "manikku", "naalai", "innaiku", "enna",
+}
+WHISPER_HALLUCINATIONS = {
+    "thank you", "thank you.", "thanks for watching", "thanks for watching.",
+    "you", "bye", "bye.", "subtitles by", "amara.org", "it was you, dude.",
+}
 
 
-def get_whisper_model():
-    global _whisper_instance
+def _normalize_transcript_text(text: str) -> str:
+    raw = (text or "").strip()
+    raw = re.sub(r"[\u2018\u2019]", "'", raw)
+    raw = re.sub(r'^["\']+|["\']+$', "", raw)
+    raw = re.sub(r"\s+", " ", raw)
+    # Strip trailing period Whisper appends to short commands while keeping Tamil/multi-sentence punctuation clean
+    if raw.endswith(".") and raw.count(".") == 1 and len(raw.split()) <= 8:
+        raw = raw[:-1].strip()
+    for pattern, replacement in VOICE_ENTITY_REPLACEMENTS:
+        raw = re.sub(pattern, replacement, raw, flags=re.IGNORECASE)
+    return raw.strip()
+
+
+def _score_transcript_candidate(text: str, engine: str = "") -> tuple[int, str]:
+    normalized = _normalize_transcript_text(text)
+    if not normalized:
+        return -10, ""
+
+    low = normalized.lower()
+    if low in WHISPER_HALLUCINATIONS and engine.startswith("faster-whisper/"):
+        return -10, ""
+
+    words = low.split()
+    score = 0
+    if engine.startswith("gemini/"):
+        score += 3
+    if words and words[0] in VOICE_COMMAND_VERBS:
+        score += 3
+    if re.search(
+        r"^(?:please\s+)?(?:open|close|search|play|pause|stop|launch|start|send|call|message|lock|shutdown|restart|mute|unmute|turn|switch|check|set|add|delete|remind)\b",
+        low,
+    ):
+        score += 3
+    if any(w in TANGLISH_HINT_WORDS for w in words):
+        score += 3
+    target_hits = sum(1 for target in VOICE_COMMAND_TARGETS if target in low)
+    score += min(4, target_hits * 2)
+    if 1 <= len(words) <= 8:
+        score += 1
+    return score, normalized
+
+
+def _pick_best_transcript_candidate(candidates: list[dict]) -> Optional[dict]:
+    best = None
+    for candidate in candidates:
+        raw_text = (candidate or {}).get("text", "")
+        eng = str((candidate or {}).get("engine", ""))
+        command_score, normalized = _score_transcript_candidate(raw_text, engine=eng)
+        if not normalized or command_score < 0:
+            continue
+        enriched = dict(candidate)
+        enriched["normalized"] = normalized
+        enriched["command_score"] = command_score
+        enriched["confidence"] = float(enriched.get("confidence") or 0.0)
+        if best is None:
+            best = enriched
+            continue
+        current_key = (
+            enriched["command_score"],
+            enriched["confidence"],
+            len(enriched["normalized"].split()) <= 8,
+        )
+        best_key = (
+            best["command_score"],
+            best["confidence"],
+            len(best["normalized"].split()) <= 8,
+        )
+        if current_key > best_key:
+            best = enriched
+    return best
+
+
+def get_whisper_model(allow_download: bool = True):
+    """Loads locally cached faster-whisper model immediately without stalling on HuggingFace network checks."""
+    global _whisper_instance, _whisper_model_name
     if _whisper_instance is None:
-        try:
-            from faster_whisper import WhisperModel
-            _whisper_instance = WhisperModel("tiny", device="cpu", compute_type="int8")
-        except Exception as e:
-            print(f"[!] Warning: faster-whisper load failed: {e}")
-            _whisper_instance = None
+        from faster_whisper import WhisperModel
+
+        preferred_model = (os.getenv("KIRAHT_WHISPER_MODEL") or "").strip()
+        model_candidates = []
+        for name in (preferred_model, "small", "base", "tiny"):
+            if name and name not in model_candidates:
+                model_candidates.append(name)
+
+        # Pass 1: Strictly check already-cached local models first (zero network latency)
+        for model_name in model_candidates:
+            try:
+                _whisper_instance = WhisperModel(
+                    model_name, device="cpu", compute_type="int8", local_files_only=True
+                )
+                _whisper_model_name = model_name
+                break
+            except Exception:
+                _whisper_instance = None
+                _whisper_model_name = None
+
+        # Pass 2: Only if nothing is cached locally and downloads are allowed, fetch lightweight tiny
+        if _whisper_instance is None and allow_download:
+            for model_name in (preferred_model or "tiny", "tiny"):
+                try:
+                    _whisper_instance = WhisperModel(model_name, device="cpu", compute_type="int8")
+                    _whisper_model_name = model_name
+                    break
+                except Exception as e:
+                    print(f"[!] Warning: faster-whisper load failed for model '{model_name}': {e}")
+                    _whisper_instance = None
+                    _whisper_model_name = None
     return _whisper_instance
 
 
@@ -375,7 +512,7 @@ async def get_voice_status():
             pass
 
         try:
-            whisper_available = get_whisper_model() is not None
+            whisper_available = get_whisper_model(allow_download=False) is not None
         except Exception:
             pass
 
@@ -403,7 +540,14 @@ async def voice_transcribe(audio: UploadFile = File(...), lang: str = Form("auto
     import io
     import wave
     from concurrent.futures import ThreadPoolExecutor
-    import numpy as np
+
+    try:
+        import numpy as np
+    except ModuleNotFoundError:
+        return {
+            "status": "error",
+            "message": "Server dependency missing: numpy. Install requirements and restart the web server."
+        }
 
     content = await audio.read()
     if not content or len(content) < 44:
@@ -415,7 +559,10 @@ async def voice_transcribe(audio: UploadFile = File(...), lang: str = Form("auto
             sampwidth = wf.getsampwidth()
             framerate = wf.getframerate()
             frames = wf.readframes(wf.getnframes())
+    except wave.Error as err:
+        return {"status": "error", "message": f"Unsupported audio format: {err}"}
 
+    try:
         if sampwidth == 2:
             samples = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
         elif sampwidth == 1:
@@ -440,20 +587,35 @@ async def voice_transcribe(audio: UploadFile = File(...), lang: str = Form("auto
                 samples
             ).astype(np.float32)
 
-        # Peak-normalize quiet microphone captures while skipping pure silence
+        # Remove DC offset & check real RMS/peak energy
+        samples = samples - float(np.mean(samples))
         peak = float(np.max(np.abs(samples)))
-        if peak < 0.002:
+        rms = float(np.sqrt(np.mean(samples * samples)))
+        if peak < 0.002 or rms < 0.0005:
             return {"status": "success", "text": "", "language": lang, "engine": "silence_gate"}
-        if peak < 0.55:
-            gain = min(14.0, 0.7 / peak)
-            samples = np.clip(samples * gain, -1.0, 1.0).astype(np.float32)
+
+        # Trim excessive silence at start/end while keeping 250ms padding around speech
+        active_idx = np.where(np.abs(samples) > max(0.006, peak * 0.05))[0]
+        if len(active_idx) > 0:
+            pad_samples = int(16000 * 0.25)
+            start_idx = max(0, int(active_idx[0]) - pad_samples)
+            end_idx = min(len(samples), int(active_idx[-1]) + pad_samples)
+            samples = samples[start_idx:end_idx]
+
+        # RMS loudness normalization (avoids amplifying single-sample clicks like peak-only gain)
+        rms = float(np.sqrt(np.mean(samples * samples)))
+        if rms > 1e-4 and rms < 0.09:
+            gain = min(6.0, 0.09 / rms)
+            samples = np.clip(samples * gain, -0.95, 0.95).astype(np.float32)
 
         norm_lang = (lang or "auto").strip().lower()
         is_auto = norm_lang in ("auto", "en-ta", "bilingual", "")
         is_tamil = norm_lang.startswith("ta")
 
-        # Re-encode clean 16kHz PCM WAV for Google SpeechRecognition
-        norm_pcm = (samples * 32767.0).astype(np.int16).tobytes()
+        # Re-encode clean 16kHz PCM WAV with 200ms leading & trailing silence for ASR accuracy
+        edge_pad = np.zeros(int(16000 * 0.20), dtype=np.float32)
+        padded_samples = np.concatenate([edge_pad, samples, edge_pad])
+        norm_pcm = (np.clip(padded_samples, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
         wav_buf = io.BytesIO()
         with wave.open(wav_buf, "wb") as out_wf:
             out_wf.setnchannels(1)
@@ -462,78 +624,181 @@ async def voice_transcribe(audio: UploadFile = File(...), lang: str = Form("auto
             out_wf.writeframes(norm_pcm)
         norm_wav_bytes = wav_buf.getvalue()
 
+        def _gemini_audio_sr():
+            client, _ = get_gemini_client()
+            if client is None:
+                return [], True
+            try:
+                from google.genai import types
+                if is_tamil:
+                    lang_instruction = "Transcribe the exact spoken words in Tamil script (தமிழ்) or English loanwords if spoken."
+                elif is_auto:
+                    lang_instruction = "Transcribe the exact spoken words in English, Tamil, or romanized Tanglish (e.g., 'youtube open pannu', 'close youtube')."
+                else:
+                    lang_instruction = f"Transcribe the exact spoken words in {lang} English."
+
+                prompt = (
+                    f"{lang_instruction} "
+                    "This is a short voice command or question for a Windows AI assistant (common terms: YouTube, Chrome, Brave, Edge, WhatsApp, Gmail, Spotify, VS Code, ChatGPT, WiFi, alarm, timer). "
+                    "Output ONLY the exact transcribed words with no quotes, markdown, or explanation. If only silence/noise, output empty."
+                )
+                for model_name in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"):
+                    try:
+                        resp = client.models.generate_content(
+                            model=model_name,
+                            contents=[
+                                types.Part.from_bytes(data=norm_wav_bytes, mime_type="audio/wav"),
+                                prompt,
+                            ],
+                            config=types.GenerateContentConfig(
+                                temperature=0.0,
+                                max_output_tokens=64,
+                                http_options=types.HttpOptions(timeout=4500),
+                            ),
+                        )
+                        txt = (getattr(resp, "text", None) or "").strip()
+                        if txt and txt.lower() not in ("empty", "(silence)", "silence", "none"):
+                            return [{
+                                "text": txt,
+                                "confidence": 0.94,
+                                "language": "ta-IN" if is_tamil else ("en-ta" if is_auto else lang),
+                                "engine": f"gemini/{model_name}",
+                            }], False
+                        return [], False
+                    except Exception as mod_err:
+                        err_str = str(mod_err).lower()
+                        if "not_found" in err_str or "404" in err_str:
+                            continue
+                        return [], True
+                return [], True
+            except Exception:
+                return [], True
+
         def _google_sr_single(lang_code: str):
             import speech_recognition as sr
             rec = sr.Recognizer()
+            rec.operation_timeout = 4.0
             with sr.AudioFile(io.BytesIO(norm_wav_bytes)) as src:
                 audio_data = rec.record(src)
             try:
                 raw = rec.recognize_google(audio_data, language=lang_code, show_all=True)
                 if isinstance(raw, dict) and raw.get("alternative"):
-                    best = raw["alternative"][0]
-                    conf = best.get("confidence")
-                    # Google omits 'confidence' on top single final candidates; treat as high confidence
-                    score = float(conf) if conf is not None else 0.90
-                    return (best.get("transcript", "").strip(), score, False)
-                return ("", 0.0, False)
+                    candidates = []
+                    for idx, alt in enumerate(raw["alternative"][:5]):
+                        transcript = (alt.get("transcript") or "").strip()
+                        if not transcript:
+                            continue
+                        conf = alt.get("confidence")
+                        score = float(conf) if conf is not None else max(0.55, 0.90 - (idx * 0.08))
+                        candidates.append({
+                            "text": transcript,
+                            "confidence": score,
+                            "language": lang_code,
+                            "engine": f"google-asr/{lang_code}",
+                        })
+                    return candidates, False
+                return [], False
             except sr.UnknownValueError:
-                return ("", 0.0, False)
+                return [], False
+            except sr.RequestError:
+                return [], True
 
-        def _run_transcribe():
-            # Tier 1: High-accuracy Google ASR for Tamil + Indian English / Tanglish when online
-            if is_online():
-                try:
-                    if is_auto:
-                        with ThreadPoolExecutor(max_workers=2) as pool:
-                            f_en = pool.submit(_google_sr_single, "en-IN")
-                            f_ta = pool.submit(_google_sr_single, "ta-IN")
-                            en_txt, en_conf, en_err = f_en.result(timeout=8)
-                            ta_txt, ta_conf, ta_err = f_ta.result(timeout=8)
-
-                        if en_txt and ta_txt:
-                            en_words = len(en_txt.split())
-                            ta_words = len(ta_txt.split())
-                            if en_words >= ta_words + 2 and en_conf >= 0.80:
-                                return en_txt, "en-IN", False, "google-asr/en-IN"
-                            if ta_words >= en_words + 2 and ta_conf >= 0.80:
-                                return ta_txt, "ta-IN", False, "google-asr/ta-IN"
-                            if ta_conf > en_conf + 0.03:
-                                return ta_txt, "ta-IN", False, "google-asr/ta-IN"
-                            return en_txt, "en-IN", False, "google-asr/en-IN"
-                        if ta_txt:
-                            return ta_txt, "ta-IN", False, "google-asr/ta-IN"
-                        if en_txt:
-                            return en_txt, "en-IN", False, "google-asr/en-IN"
-                        if not en_err and not ta_err:
-                            return "", lang, False, "google-asr/no-speech"
-                    else:
-                        sr_lang = "ta-IN" if is_tamil else (lang if "-" in lang else "en-IN")
-                        txt, _, had_err = _google_sr_single(sr_lang)
-                        if txt:
-                            return txt, sr_lang, False, f"google-asr/{sr_lang}"
-                        if not had_err:
-                            return "", sr_lang, False, f"google-asr/{sr_lang}/no-speech"
-                except Exception as sr_err:
-                    print(f"[!] Google SR fallback notice: {sr_err}")
-
-            # Tier 2: 100% Offline faster-whisper fallback (when offline or Google ASR unreachable)
-            model = get_whisper_model()
+        def _run_whisper_candidate():
+            model = get_whisper_model(allow_download=True)
             if not model:
-                return "", lang, True, "unavailable"
+                return None
 
             whisper_lang = None if is_auto else ("ta" if is_tamil else "en")
             segments, info = model.transcribe(
-                samples,
+                padded_samples,
                 language=whisper_lang,
-                beam_size=2,
+                beam_size=5,
                 temperature=0.0,
                 condition_on_previous_text=False,
-                no_speech_threshold=0.6,
+                no_speech_threshold=0.55,
+                log_prob_threshold=-0.8,
                 vad_filter=True,
-                vad_parameters={"threshold": 0.35, "min_silence_duration_ms": 400},
+                vad_parameters={"threshold": 0.30, "min_silence_duration_ms": 250},
+                initial_prompt=(
+                    "Short voice command for a Windows assistant. Common commands and apps: "
+                    "open YouTube, close YouTube, Chrome, Brave, Edge, WhatsApp, Gmail, Spotify, ChatGPT, VS Code, alarm, timer."
+                ),
             )
             raw_text = " ".join(s.text.strip() for s in segments).strip()
-            return raw_text, (info.language or lang), True, "faster-whisper/tiny"
+            if not raw_text:
+                return None
+            return {
+                "text": raw_text,
+                "confidence": float(getattr(info, "language_probability", 0.0) or 0.0),
+                "language": (getattr(info, "language", None) or lang),
+                "engine": f"faster-whisper/{_whisper_model_name or 'tiny'}",
+            }
+
+        def _run_transcribe():
+            # Tier 1: Parallel Gemini Flash Audio + Google Speech Recognition (fast & accurate for EN + Tamil + Tanglish)
+            online_candidates = []
+            online_errors = []
+            if is_online():
+                try:
+                    if is_auto:
+                        lang_codes = ["en-IN", "ta-IN"]
+                    else:
+                        sr_lang = "ta-IN" if is_tamil else (lang if "-" in lang else "en-IN")
+                        lang_codes = [sr_lang]
+
+                    from concurrent.futures import wait as cf_wait, FIRST_COMPLETED
+                    import time as _time
+                    pool = ThreadPoolExecutor(max_workers=1 + len(lang_codes))
+                    try:
+                        gem_future = pool.submit(_gemini_audio_sr)
+                        g_futures = {code: pool.submit(_google_sr_single, code) for code in lang_codes}
+                        pending = {gem_future, *g_futures.values()}
+                        deadline = _time.time() + 5.5
+
+                        while pending and _time.time() < deadline:
+                            rem = max(0.05, deadline - _time.time())
+                            done_now, pending = cf_wait(pending, timeout=rem, return_when=FIRST_COMPLETED)
+                            if not done_now:
+                                break
+                            for fut in done_now:
+                                try:
+                                    cands, had_err = fut.result(timeout=0)
+                                    online_candidates.extend(cands)
+                                    online_errors.append(had_err)
+                                except Exception as fut_exc:
+                                    online_errors.append(True)
+                                    print(f"[!] Cloud ASR notice: {fut_exc!r}")
+
+                            cur_best = _pick_best_transcript_candidate(online_candidates)
+                            if cur_best:
+                                # Immediate fast exit on strong verified English/Tanglish command or once Gemini finishes
+                                if cur_best["command_score"] >= 9:
+                                    break
+                                if gem_future not in pending and cur_best["command_score"] >= 4:
+                                    break
+
+                        for fut in pending:
+                            online_errors.append(True)
+                    finally:
+                        pool.shutdown(wait=False, cancel_futures=True)
+
+                    best_online = _pick_best_transcript_candidate(online_candidates)
+                    if best_online:
+                        return best_online["normalized"], best_online["language"], False, best_online["engine"]
+                    if online_errors and not all(online_errors):
+                        return "", lang, False, "online-asr/no-speech"
+                except Exception as sr_err:
+                    print(f"[!] Online ASR pipeline notice: {sr_err}")
+
+            # Tier 2: Offline faster-whisper fallback (only when offline or all online engines errored)
+            whisper_candidate = _run_whisper_candidate()
+            best_whisper = _pick_best_transcript_candidate([whisper_candidate] if whisper_candidate else [])
+            if best_whisper:
+                return best_whisper["normalized"], best_whisper["language"], True, best_whisper["engine"]
+
+            if online_errors and not all(online_errors):
+                return "", lang, False, "online-asr/no-speech"
+            return "", lang, True, "unavailable"
 
         transcribed_text, detected_lang, used_offline, engine_used = await asyncio.to_thread(_run_transcribe)
         if engine_used == "unavailable":
