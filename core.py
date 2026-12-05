@@ -74,10 +74,14 @@ _CACHED_GEMINI_CLIENT: Any = None
 _CACHED_GEMINI_KEY: str = ""
 _CACHED_OLLAMA_CLIENT: Any = None
 _CACHED_OLLAMA_HOST: str = ""
+_CACHED_OLLAMA_OK: Tuple[bool, float] = (False, 0.0)
+_IS_REFRESHING_OLLAMA = False
+_OLLAMA_START_ATTEMPT_TS = 0.0
 
 _IS_REFRESHING_WIFI = False
 _IS_REFRESHING_PING = False
 _IS_WARMING_GEMINI = False
+_IS_WARMING_OLLAMA = False
 _CHAT_HISTORY_LOCK = threading.RLock()
 _MODEL_COOLDOWN: Dict[str, float] = {}
 _MODEL_COOLDOWN_SECONDS = 300.0
@@ -117,6 +121,86 @@ def _bg_refresh_ping():
     finally:
         _IS_REFRESHING_PING = False
 
+
+
+def _probe_ollama_http(host: str = "", timeout: float = 0.45) -> bool:
+    """Fast non-cached HTTP check to see if local Ollama daemon is responding."""
+    target_host = (host or os.getenv("OLLAMA_HOST", "http://localhost:11434")).strip().rstrip("/")
+    if not target_host.startswith(("http://", "https://")):
+        target_host = f"http://{target_host}"
+    try:
+        with urllib.request.urlopen(f"{target_host}/api/tags", timeout=timeout) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+def _bg_refresh_ollama() -> None:
+    global _CACHED_OLLAMA_OK, _IS_REFRESHING_OLLAMA
+    try:
+        ok = _probe_ollama_http(timeout=0.5)
+        _CACHED_OLLAMA_OK = (ok, time.time())
+    except Exception:
+        _CACHED_OLLAMA_OK = (False, time.time())
+    finally:
+        _IS_REFRESHING_OLLAMA = False
+
+
+def is_ollama_connected() -> bool:
+    """Returns cached Ollama availability (refreshes asynchronously in background every 5s)."""
+    global _IS_REFRESHING_OLLAMA
+    now_ts = time.time()
+    if now_ts - _CACHED_OLLAMA_OK[1] >= 5.0 and not _IS_REFRESHING_OLLAMA:
+        _IS_REFRESHING_OLLAMA = True
+        threading.Thread(target=_bg_refresh_ollama, daemon=True).start()
+    return _CACHED_OLLAMA_OK[0]
+
+
+def ensure_ollama_running(wait_seconds: float = 3.0) -> bool:
+    """Ensures local Ollama server is running on OLLAMA_HOST, starting 'ollama serve' detached if needed."""
+    global _CACHED_OLLAMA_OK, _OLLAMA_START_ATTEMPT_TS
+    host = os.getenv("OLLAMA_HOST", "http://localhost:11434").strip() or "http://localhost:11434"
+    if _probe_ollama_http(host, timeout=0.5):
+        _CACHED_OLLAMA_OK = (True, time.time())
+        return True
+
+    # Only auto-launch for localhost / 127.0.0.1 hosts and debounce rapid retries (15s)
+    if not any(local_tok in host.lower() for local_tok in ("localhost", "127.0.0.1")):
+        return False
+
+    now_ts = time.time()
+    if now_ts - _OLLAMA_START_ATTEMPT_TS >= 15.0:
+        _OLLAMA_START_ATTEMPT_TS = now_ts
+        candidates = [
+            shutil.which("ollama"),
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama.exe"),
+            r"C:\Program Files\Ollama\ollama.exe",
+        ]
+        exe_path = next((p for p in candidates if p and os.path.exists(p)), None)
+        if exe_path:
+            try:
+                creation_flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0
+                subprocess.Popen(
+                    [exe_path, "serve"],
+                    creationflags=creation_flags,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                    close_fds=True,
+                )
+            except Exception:
+                pass
+
+    deadline = time.time() + max(0.5, wait_seconds)
+    while time.time() < deadline:
+        if _probe_ollama_http(host, timeout=0.4):
+            _CACHED_OLLAMA_OK = (True, time.time())
+            return True
+        time.sleep(0.3)
+
+    ok = _probe_ollama_http(host, timeout=0.4)
+    _CACHED_OLLAMA_OK = (ok, time.time())
+    return ok
 
 
 # =====================================================================
@@ -474,6 +558,7 @@ def get_system_telemetry() -> Dict[str, Any]:
     if gemini_key_present and _CACHED_GEMINI_CLIENT is None:
         warm_up_clients()
     gemini_ready = gemini_key_present and (_CACHED_GEMINI_CLIENT is not None or online)
+    ollama_connected = is_ollama_connected()
     ollama_model = os.getenv("AI_MODEL", "qwen2.5:3b").strip() or "qwen2.5:3b"
     engine_env = os.getenv("KIRAHT_ENGINE", "auto").strip().lower()
     if engine_env == "gemini" and gemini_ready and online:
@@ -487,6 +572,7 @@ def get_system_telemetry() -> Dict[str, Any]:
         ai_provider = "Hybrid (Cloud/Local)"
 
     core_model_name = os.getenv("AI_MODEL", "qwen2.5:3b").strip() or "qwen2.5:3b"
+    core_ai_up = bool((gemini_ready and online) or ollama_connected)
 
     return {
         "timestamp": datetime.datetime.now().strftime("%I:%M:%S %p"),
@@ -518,7 +604,8 @@ def get_system_telemetry() -> Dict[str, Any]:
             "connection": wifi_name if online else "Offline",
         },
         "core": {
-            "ai": "ONLINE" if online else "OFFLINE",
+            "ai": "ONLINE" if core_ai_up else "OFFLINE",
+            "ollama": "CONNECTED" if ollama_connected else "OFFLINE",
             "memory": "ACTIVE",
             "tools": "READY",
             "search": "READY",
@@ -539,6 +626,7 @@ def get_system_telemetry() -> Dict[str, Any]:
             "provider": ai_provider,
             "model": gemini_model if ("Gemini" in ai_engine) else ollama_model,
             "online": online,
+            "ollama_connected": ollama_connected,
         },
         "security": "WRITE MODE" if are_writes_allowed() else "SAFE MODE",
     }
@@ -650,16 +738,26 @@ def _bg_warm_gemini() -> None:
         _IS_WARMING_GEMINI = False
 
 
+def _bg_warm_ollama() -> None:
+    global _IS_WARMING_OLLAMA
+    try:
+        ensure_ollama_running(wait_seconds=4.0)
+    except Exception:
+        pass
+    finally:
+        _IS_WARMING_OLLAMA = False
+
+
 def warm_up_clients() -> None:
-    """Pre-imports and initializes Gemini client in a background thread so first requests don't stall."""
-    global _IS_WARMING_GEMINI
-    if _CACHED_GEMINI_CLIENT is not None or _IS_WARMING_GEMINI:
-        return
+    """Pre-imports Gemini and ensures local Ollama daemon is running in background threads."""
+    global _IS_WARMING_GEMINI, _IS_WARMING_OLLAMA
     load_dotenv()
-    if not os.getenv("GEMINI_API_KEY", "").strip():
-        return
-    _IS_WARMING_GEMINI = True
-    threading.Thread(target=_bg_warm_gemini, daemon=True).start()
+    if _CACHED_GEMINI_CLIENT is None and not _IS_WARMING_GEMINI and os.getenv("GEMINI_API_KEY", "").strip():
+        _IS_WARMING_GEMINI = True
+        threading.Thread(target=_bg_warm_gemini, daemon=True).start()
+    if not _IS_WARMING_OLLAMA:
+        _IS_WARMING_OLLAMA = True
+        threading.Thread(target=_bg_warm_ollama, daemon=True).start()
 
 
 def get_gemini_client():
@@ -1898,6 +1996,8 @@ async def process_user_message_stream(
             use_gemini = False
 
     if not use_gemini:
+        # Ensure local Ollama daemon is up before local inference
+        await asyncio.to_thread(ensure_ollama_running, 4.0)
         # Local Ollama Streaming
         yield {"type": "status", "state": "RESPONDING", "detail": f"Generating with Ollama ({ollama_model})"}
         yield {"type": "activity", "actor": "KIRAHT", "action": "Local Inference", "detail": f"Ollama {ollama_model} @ {ollama_host}"}

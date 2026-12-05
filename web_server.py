@@ -677,7 +677,7 @@ async def voice_transcribe(audio: UploadFile = File(...), lang: str = Form("auto
         def _google_sr_single(lang_code: str):
             import speech_recognition as sr
             rec = sr.Recognizer()
-            rec.operation_timeout = 4.0
+            rec.operation_timeout = 7.0
             with sr.AudioFile(io.BytesIO(norm_wav_bytes)) as src:
                 audio_data = rec.record(src)
             try:
@@ -753,7 +753,7 @@ async def voice_transcribe(audio: UploadFile = File(...), lang: str = Form("auto
                         gem_future = pool.submit(_gemini_audio_sr)
                         g_futures = {code: pool.submit(_google_sr_single, code) for code in lang_codes}
                         pending = {gem_future, *g_futures.values()}
-                        deadline = _time.time() + 5.5
+                        deadline = _time.time() + 10.0
 
                         while pending and _time.time() < deadline:
                             rem = max(0.05, deadline - _time.time())

@@ -101,6 +101,7 @@
   const netConnection = document.getElementById('net-connection');
 
   const coreAiStatus = document.getElementById('core-ai-status');
+  const coreOllamaStatus = document.getElementById('core-ollama-status');
   const coreMemStatus = document.getElementById('core-mem-status');
   const coreToolsStatus = document.getElementById('core-tools-status');
   const coreSearchStatus = document.getElementById('core-search-status');
@@ -384,6 +385,12 @@
         const isAiOnline = data.core.ai === 'ONLINE';
         coreAiStatus.innerHTML = `<span class="telem-dot-mini ${isAiOnline ? 'green-pulse' : ''}" style="${isAiOnline ? '' : 'background:#ff3366;'}"></span> ${data.core.ai}`;
         coreAiStatus.className = `stat-value ${isAiOnline ? 'text-green' : 'text-red'}`;
+      }
+      if (coreOllamaStatus) {
+        const isOllamaUp = data.core.ollama === 'CONNECTED' || (data.ai && data.ai.ollama_connected);
+        const olText = isOllamaUp ? 'CONNECTED' : 'OFFLINE';
+        coreOllamaStatus.innerHTML = `<span class="telem-dot-mini ${isOllamaUp ? 'green-pulse' : ''}" style="${isOllamaUp ? '' : 'background:#ff3366;'}"></span> ${olText}`;
+        coreOllamaStatus.className = `stat-value ${isOllamaUp ? 'text-green' : 'text-red'}`;
       }
       if (coreMemStatus) {
         coreMemStatus.innerHTML = `<span class="telem-dot-mini green-pulse"></span> ${data.core.memory || 'ACTIVE'}`;
