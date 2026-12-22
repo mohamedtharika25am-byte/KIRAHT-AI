@@ -106,6 +106,9 @@
   const coreToolsStatus = document.getElementById('core-tools-status');
   const coreSearchStatus = document.getElementById('core-search-status');
   const coreModelName = document.getElementById('core-model-name');
+  const hudEngineSelect = document.getElementById('hud-engine-select');
+  const hudModelSelect = document.getElementById('hud-model-select');
+  let latestModelsCache = null;
 
   const netSsid = document.getElementById('net-ssid');
   const osName = document.getElementById('os-name');
@@ -414,10 +417,22 @@
       coreModelName.textContent = data.ai.model || 'qwen2.5:3b';
     }
 
-    // AI Engine Header
+    // AI Engine Header & Dynamic Switcher Sync
     if (data.ai && headerEngineText) {
       const enginePart = data.ai.engine ? data.ai.engine.split(' ')[0].toUpperCase() : 'GEMINI';
       headerEngineText.textContent = `AI: ${enginePart}`;
+    }
+    if (data.ai && hudEngineSelect && document.activeElement !== hudEngineSelect && data.ai.engine_pref) {
+      if (hudEngineSelect.value !== data.ai.engine_pref) {
+        hudEngineSelect.value = data.ai.engine_pref;
+        if (latestModelsCache) populateModelOptions({ ...latestModelsCache, engine: data.ai.engine_pref });
+      }
+    }
+    if (data.ai && hudModelSelect && document.activeElement !== hudModelSelect && data.ai.model) {
+      const hasOpt = Array.from(hudModelSelect.options).some(o => o.value === data.ai.model);
+      if (hasOpt && hudModelSelect.value !== data.ai.model) {
+        hudModelSelect.value = data.ai.model;
+      }
     }
 
     // Security Mode Pill
@@ -3043,6 +3058,11 @@
             const scale = 1 + Math.min(rms * 3.2, 0.45);
             reactorEpicenter.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`;
           }
+          document.querySelectorAll('.voice-wave-ring').forEach((ring, idx) => {
+            const rScale = 1 + Math.min(rms * (2.0 + idx * 0.4), 0.35);
+            ring.style.transform = `translate(-50%, -50%) scale(${rScale.toFixed(3)})`;
+            ring.style.opacity = String(Math.min(0.95, 0.25 + rms * 5.0));
+          });
           if (epicenterPlasmaCore) {
             const glow = Math.min(90, 24 + rms * 380);
             epicenterPlasmaCore.style.boxShadow = `0 0 ${glow.toFixed(0)}px rgba(0, 243, 255, 0.9), inset 0 0 22px rgba(0, 255, 170, 0.7)`;
@@ -3052,6 +3072,10 @@
           if (reactorEpicenter) {
             reactorEpicenter.style.transform = 'translate(-50%, -50%) scale(1)';
           }
+          document.querySelectorAll('.voice-wave-ring').forEach(ring => {
+            ring.style.transform = '';
+            ring.style.opacity = '';
+          });
           // Auto-transcribe cleanly after user pauses speaking for 1.15s (with minimum 0.45s speech)
           const speechSpanMs = offlineSpeechStartMs ? (Date.now() - offlineSpeechStartMs) : 0;
           if (hasDetectedSpeech && speechSpanMs > 450 && Date.now() - lastAudioVolumeTime > 1150) {
@@ -5891,6 +5915,11 @@
     notesModal.addEventListener('click', function (e) {
       if (e.target === notesModal) notesModal.style.display = 'none';
     });
+    window.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && notesModal.style.display !== 'none') {
+        notesModal.style.display = 'none';
+      }
+    });
   }
   if (noteSearchInput) {
     noteSearchInput.addEventListener('input', () => renderNotesList(noteSearchInput.value));
@@ -5921,9 +5950,6 @@
     });
   }
 
-  const hudEngineSelect = document.getElementById('hud-engine-select');
-  const hudModelSelect = document.getElementById('hud-model-select');
-
   function populateModelOptions(modelsData) {
     if (!modelsData) return;
     if (hudEngineSelect && modelsData.engine) {
@@ -5949,7 +5975,6 @@
     }
   }
 
-  let latestModelsCache = null;
   async function refreshAvailableModels() {
     try {
       const resp = await fetch('/api/models');
@@ -5971,6 +5996,13 @@
       if (res && res.data) {
         latestModelsCache = res.data;
         populateModelOptions(res.data);
+        if (coreModelName && res.data.active_model) {
+          coreModelName.textContent = res.data.active_model;
+        }
+        if (headerEngineText) {
+          const dispEng = res.data.engine === 'ollama' ? 'LOCAL OLLAMA' : (res.data.engine === 'gemini' ? 'GEMINI CLOUD' : 'HYBRID');
+          headerEngineText.textContent = `AI: ${dispEng}`;
+        }
       }
       logActivity('System', 'AI Engine Switch', `${engineVal.toUpperCase()} (${modelVal || 'default'})`);
     } catch (e) {}

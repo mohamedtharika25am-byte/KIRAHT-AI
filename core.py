@@ -597,7 +597,7 @@ def get_system_telemetry() -> Dict[str, Any]:
         ai_engine = f"Gemini Cloud ({gemini_model})" if (gemini_ready and online) else f"Local Ollama ({ollama_model})"
         ai_provider = "Hybrid (Cloud/Local)"
 
-    core_model_name = os.getenv("AI_MODEL", "qwen2.5:3b").strip() or "qwen2.5:3b"
+    core_model_name = gemini_model if ("Gemini" in ai_engine) else ollama_model
     core_ai_up = bool((gemini_ready and online) or ollama_connected)
 
     return {
