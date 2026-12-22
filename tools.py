@@ -86,6 +86,10 @@ from system_tools import (
     add_note,
     get_notes,
     clear_notes,
+    take_note,
+    list_notes,
+    search_notes,
+    delete_note,
     add_contact,
     add_contact_alias,
     add_group,
@@ -1928,13 +1932,45 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
     if re.search(r"\b(wifi|wi-fi|wifi status|wi-fi status|check wifi|network status|internet connection status)\b", cleaned):
         return True, get_wifi_status(call_me)
 
-    # 9. Quick Notes System
-    note_add_match = re.search(r"^(?:add\s+)?note\s*:\s*(.+)$", user_text.strip(), re.IGNORECASE)
-    if note_add_match:
-        return True, add_note(note_add_match.group(1).strip(), call_me)
-    if re.search(r"\b(show notes|read notes|my notes|view notes|notes list)\b", cleaned):
-        return True, get_notes(call_me)
-    if re.search(r"\b(clear notes|empty notes|delete notes)\b", cleaned):
+    # 9. Persistent Notes & Scratchpad System (US-007)
+    if cleaned in ("/notes", "notes"):
+        return True, list_notes(call_me)
+
+    note_search = re.search(r"^(?:please\s+)?(?:search|find|lookup)\s+(?:my\s+)?notes?(?:\s+for)?\s+(.+)$", user_text.strip(), re.IGNORECASE)
+    if note_search:
+        return True, search_notes(note_search.group(1).strip(), call_me)
+
+    note_del = re.search(r"^(?:please\s+)?(?:delete|remove)\s+(?:the\s+)?note\s+(.+)$", user_text.strip(), re.IGNORECASE)
+    if note_del:
+        _, d_msg = delete_note(note_del.group(1).strip(), call_me)
+        return True, d_msg
+
+    note_titled = re.search(
+        r"^(?:please\s+)?(?:take\s+(?:a\s+)?note|add\s+note|note\s+this\s+down|note\s+down|save\s+note|note)\s*(?::|-)\s*(.+)$",
+        user_text.strip(),
+        re.IGNORECASE | re.DOTALL,
+    )
+    if note_titled:
+        body = note_titled.group(1).strip()
+        if " - " in body and len(body.split(" - ", 1)[0]) <= 45:
+            t_part, c_part = body.split(" - ", 1)
+            _, _, n_msg = take_note(t_part, c_part, call_me)
+        else:
+            _, _, n_msg = take_note("", body, call_me)
+        return True, n_msg
+
+    note_natural = re.search(
+        r"^(?:please\s+)?(?:take\s+(?:a\s+)?note\s+(?:that|about)?|note\s+this\s+down|save\s+a\s+note)\s+(.+)$",
+        user_text.strip(),
+        re.IGNORECASE,
+    )
+    if note_natural:
+        _, _, n_msg = take_note("", note_natural.group(1).strip(), call_me)
+        return True, n_msg
+
+    if re.search(r"\b(show notes|read notes|my notes|view notes|list notes|notes list)\b", cleaned):
+        return True, list_notes(call_me)
+    if re.search(r"\b(clear notes|empty notes|delete all notes)\b", cleaned):
         if request_permission("clear_notes", "Permanently clear all saved notes in notes.json", call_me=call_me):
             return True, clear_notes(call_me)
         return True, f"{call_me}, clear notes operation was cancelled."

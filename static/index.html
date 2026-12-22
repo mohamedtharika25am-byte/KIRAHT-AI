@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&family=Inter:wght@300;400;500;600&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/hud.css?v=5.8">
+  <link rel="stylesheet" href="/static/css/hud.css?v=5.9">
   <link rel="icon" type="image/png" href="/static/img/kiraht_ai_logo.png?v=4.0">
   <link rel="preload" as="image" href="/static/img/user_avatar.jpg">
   <style>
@@ -87,6 +87,9 @@
               ➖ 50
             </button>
           </div>
+          <button id="btn-notes-modal" class="hud-nav-toggle-btn" title="Open Persistent Notes Scratchpad">
+            📝 NOTES
+          </button>
           <button id="btn-shortcuts-modal" class="hud-nav-toggle-btn" title="Tactical Keyboard Shortcuts (F1)">
             ⌨️ KEYS
           </button>
@@ -404,6 +407,20 @@
             <div class="telem-stat-row">
               <span class="stat-name">Ollama</span>
               <span class="stat-value text-green" id="core-ollama-status"><span class="telem-dot-mini green-pulse"></span> CHECKING</span>
+            </div>
+            <div class="telem-stat-row">
+              <span class="stat-name">Engine</span>
+              <select id="hud-engine-select" class="hud-core-select" title="Switch Active AI Engine">
+                <option value="auto">Auto (Hybrid)</option>
+                <option value="gemini">Gemini Cloud</option>
+                <option value="ollama">Local Ollama</option>
+              </select>
+            </div>
+            <div class="telem-stat-row">
+              <span class="stat-name">Pick Model</span>
+              <select id="hud-model-select" class="hud-core-select" title="Switch Active AI Model">
+                <option value="qwen2.5:3b">qwen2.5:3b</option>
+              </select>
             </div>
             <div class="telem-stat-row">
               <span class="stat-name">Memory</span>
@@ -759,6 +776,9 @@
                     <button class="welcome-chip chip-audio" type="button" id="welcome-chip-audio" title="Play Voice Greeting aloud">
                       <span>🔊 Voice Greeting</span>
                     </button>
+                    <button class="welcome-chip chip-notes" type="button" id="welcome-chip-notes" title="Open Persistent Notes">
+                      <span>📝 My Notes</span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -903,6 +923,32 @@
     </div>
   </div>
 
+  <!-- Persistent Notes & Scratchpad Modal (US-007) -->
+  <div class="hud-modal-backdrop" id="notes-modal" style="display: none;">
+    <div class="hud-modal-card tactical-frame notes-modal-card">
+      <div class="hud-modal-header">
+        <div class="hud-modal-title">
+          <span class="modal-icon">📝</span>
+          <span>PERSISTENT TACTICAL NOTES</span>
+        </div>
+        <button class="hud-modal-close" id="btn-close-notes" title="Close (Esc)">✖</button>
+      </div>
+      <div class="hud-modal-body">
+        <div class="notes-modal-form">
+          <input type="text" id="note-title-input" class="rem-input-text" placeholder="Note title (optional)..." maxlength="80">
+          <textarea id="note-content-input" class="rem-input-text notes-textarea" placeholder="Write quick thought, task, or command note..." rows="2"></textarea>
+          <div class="notes-form-actions">
+            <input type="text" id="note-search-input" class="rem-input-text" placeholder="🔍 Filter / search notes...">
+            <button class="btn-add-reminder" id="btn-save-note" type="button">➕ SAVE NOTE</button>
+          </div>
+        </div>
+        <div class="notes-list-wrap" id="notes-modal-list">
+          <div style="font-size:11px; color:var(--text-muted); text-align:center; padding:10px 0;">Loading notes...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Floating Active Alarm / Timer Ring Overlay (Works even in Fullscreen / Voice Mode) -->
   <div class="alarm-ring-overlay" id="alarm-ring-overlay" style="display: none;">
     <div class="alarm-ring-icon" id="alarm-ring-icon">⏰</div>
@@ -917,6 +963,6 @@
     </div>
   </div>
 
-  <script src="/static/js/hud.js?v=6.5"></script>
+  <script src="/static/js/hud.js?v=6.6"></script>
 </body>
 </html>

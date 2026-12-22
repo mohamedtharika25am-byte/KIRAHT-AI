@@ -286,6 +286,12 @@
         }
         break;
 
+      case 'resource_warning':
+        if (typeof renderResourceWarningCard === 'function') {
+          renderResourceWarningCard(packet.alert);
+        }
+        break;
+
       case 'pong':
         break;
 
@@ -932,6 +938,79 @@
         body: JSON.stringify({ id: reminderId, action: action, snooze_minutes: snoozeMinutes || null })
       }).catch(() => {});
     }
+  }
+
+  function renderResourceWarningCard(alert) {
+    if (!chatViewport || !alert) return;
+    dismissWelcomeHero();
+
+    const card = document.createElement('div');
+    card.className = 'message-card assistant-card guardian-alert-card';
+
+    const avatar = createAssistantAvatarElement();
+    const body = document.createElement('div');
+    body.className = 'message-body';
+
+    const header = document.createElement('div');
+    header.className = 'message-header';
+    const procs = Array.isArray(alert.top_processes) ? alert.top_processes : [];
+    const procHtml = procs.map(p =>
+      `<div>• <strong>${escapeHtml(p.name)}</strong> (PID ${p.pid}): CPU ${p.cpu_percent}% • RAM ${p.ram_mb} MB</div>`
+    ).join('');
+
+    header.innerHTML = `
+      <div class="message-header-left">
+        <span class="sender-name">KIRAHT AI</span>
+        <span class="reminder-header-badge" style="border-color:#ff5e5e; color:#ff9090;">🚨 SYSTEM GUARDIAN</span>
+      </div>
+      <span class="message-timestamp">${escapeHtml(alert.timestamp || getCurrentTime())}</span>
+    `;
+
+    const contentEl = document.createElement('div');
+    contentEl.className = 'message-content';
+    contentEl.innerHTML = `
+      <div style="font-weight:800; color:#ff7b7b; margin-bottom:4px;">
+        Sustained High ${escapeHtml(alert.metric || 'CPU')} Usage (${escapeHtml(String(alert.value || 90))}%)
+      </div>
+      <div style="font-size:11px; color:var(--text-secondary); margin-bottom:6px;">
+        CPU: <strong>${alert.cpu}%</strong> • RAM: <strong>${alert.ram}%</strong>
+      </div>
+      <div style="font-family:var(--font-mono); font-size:10.5px; color:#e6f4ff; margin-bottom:8px;">
+        ${procHtml || 'No top process details available.'}
+      </div>
+    `;
+
+    const actionsRow = document.createElement('div');
+    actionsRow.className = 'reminder-actions-row';
+
+    const btnInspect = document.createElement('button');
+    btnInspect.className = 'btn-reminder-action btn-reminder-accept';
+    btnInspect.type = 'button';
+    btnInspect.innerHTML = '🔍 INSPECT PROCESS';
+    btnInspect.onclick = function () {
+      btnInspect.disabled = true;
+      sendWebSocket({ type: 'guardian_action', action: 'inspect', top_processes: procs });
+    };
+
+    const btnDismiss = document.createElement('button');
+    btnDismiss.className = 'btn-reminder-action btn-reminder-deny';
+    btnDismiss.type = 'button';
+    btnDismiss.innerHTML = '✖ DISMISS';
+    btnDismiss.onclick = function () {
+      card.remove();
+    };
+
+    actionsRow.appendChild(btnInspect);
+    actionsRow.appendChild(btnDismiss);
+    contentEl.appendChild(actionsRow);
+
+    body.appendChild(header);
+    body.appendChild(contentEl);
+    card.appendChild(avatar);
+    card.appendChild(body);
+    chatViewport.appendChild(card);
+    scrollToBottom();
+    logActivity('Guardian', `${alert.metric || 'System'} Warning`, `${alert.value || 90}% sustained`);
   }
 
   // =========================================================================
@@ -5734,6 +5813,188 @@
     }
   }
 
+  // =========================================================================
+  // PHASE 1: PERSISTENT NOTES MODAL (US-007) & MODEL SWITCHER (US-009)
+  // =========================================================================
+  const btnNotesModal = document.getElementById('btn-notes-modal');
+  const welcomeChipNotes = document.getElementById('welcome-chip-notes');
+  const notesModal = document.getElementById('notes-modal');
+  const btnCloseNotes = document.getElementById('btn-close-notes');
+  const noteTitleInput = document.getElementById('note-title-input');
+  const noteContentInput = document.getElementById('note-content-input');
+  const noteSearchInput = document.getElementById('note-search-input');
+  const btnSaveNote = document.getElementById('btn-save-note');
+  const notesModalList = document.getElementById('notes-modal-list');
+
+  let cachedNotes = [];
+
+  function renderNotesList(filterText) {
+    if (!notesModalList) return;
+    const kw = (filterText || '').trim().toLowerCase();
+    const filtered = kw
+      ? cachedNotes.filter(n =>
+          (n.title || '').toLowerCase().includes(kw) ||
+          (n.content || '').toLowerCase().includes(kw)
+        )
+      : cachedNotes;
+
+    notesModalList.innerHTML = '';
+    if (!filtered.length) {
+      notesModalList.innerHTML = '<div style="font-size:11px; color:var(--text-muted); text-align:center; padding:12px 0;">No saved notes found.</div>';
+      return;
+    }
+
+    filtered.slice().reverse().forEach(note => {
+      const card = document.createElement('div');
+      card.className = 'note-card-item';
+      const ts = (note.timestamp || '').slice(0, 16).replace('T', ' ');
+      card.innerHTML = `
+        <div class="note-card-head">
+          <span class="note-card-title">📝 ${escapeHtml(note.title || 'Note')}</span>
+          <span class="note-card-time">${escapeHtml(ts)}</span>
+          <button class="btn-del-reminder" title="Delete note" type="button">✕</button>
+        </div>
+        <div class="note-card-content">${escapeHtml(note.content || '')}</div>
+      `;
+      const delBtn = card.querySelector('.btn-del-reminder');
+      if (delBtn) {
+        delBtn.addEventListener('click', async function () {
+          try {
+            const resp = await fetch(`/api/notes/${encodeURIComponent(note.id)}`, { method: 'DELETE' });
+            const res = await resp.json();
+            if (res && Array.isArray(res.notes)) {
+              cachedNotes = res.notes;
+              renderNotesList(noteSearchInput ? noteSearchInput.value : '');
+            }
+          } catch (e) {}
+        });
+      }
+      notesModalList.appendChild(card);
+    });
+  }
+
+  async function openNotesModal() {
+    if (!notesModal) return;
+    notesModal.style.display = 'flex';
+    try {
+      const resp = await fetch('/api/notes');
+      const res = await resp.json();
+      cachedNotes = (res && Array.isArray(res.notes)) ? res.notes : [];
+      renderNotesList(noteSearchInput ? noteSearchInput.value : '');
+    } catch (e) {}
+  }
+
+  if (btnNotesModal) btnNotesModal.addEventListener('click', openNotesModal);
+  if (welcomeChipNotes) welcomeChipNotes.addEventListener('click', openNotesModal);
+  if (btnCloseNotes) btnCloseNotes.addEventListener('click', () => { if (notesModal) notesModal.style.display = 'none'; });
+  if (notesModal) {
+    notesModal.addEventListener('click', function (e) {
+      if (e.target === notesModal) notesModal.style.display = 'none';
+    });
+  }
+  if (noteSearchInput) {
+    noteSearchInput.addEventListener('input', () => renderNotesList(noteSearchInput.value));
+  }
+  if (btnSaveNote) {
+    btnSaveNote.addEventListener('click', async function () {
+      const title = noteTitleInput ? noteTitleInput.value.trim() : '';
+      const content = noteContentInput ? noteContentInput.value.trim() : '';
+      if (!content && !title) return;
+      btnSaveNote.disabled = true;
+      try {
+        const resp = await fetch('/api/notes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: title, content: content || title })
+        });
+        const res = await resp.json();
+        if (res && Array.isArray(res.notes)) {
+          cachedNotes = res.notes;
+          if (noteTitleInput) noteTitleInput.value = '';
+          if (noteContentInput) noteContentInput.value = '';
+          renderNotesList(noteSearchInput ? noteSearchInput.value : '');
+          logActivity('System', 'Note Saved', title || content.slice(0, 40));
+        }
+      } finally {
+        btnSaveNote.disabled = false;
+      }
+    });
+  }
+
+  const hudEngineSelect = document.getElementById('hud-engine-select');
+  const hudModelSelect = document.getElementById('hud-model-select');
+
+  function populateModelOptions(modelsData) {
+    if (!modelsData) return;
+    if (hudEngineSelect && modelsData.engine) {
+      hudEngineSelect.value = modelsData.engine;
+    }
+    if (hudModelSelect) {
+      const eng = (hudEngineSelect && hudEngineSelect.value) || modelsData.engine || 'auto';
+      const list = eng === 'ollama'
+        ? (modelsData.ollama_models || ['qwen2.5:3b'])
+        : eng === 'gemini'
+          ? (modelsData.gemini_models || ['gemini-3.1-flash-lite'])
+          : [...new Set([...(modelsData.gemini_models || []), ...(modelsData.ollama_models || [])])];
+
+      hudModelSelect.innerHTML = '';
+      list.forEach(m => {
+        const opt = document.createElement('option');
+        opt.value = m;
+        opt.textContent = m;
+        hudModelSelect.appendChild(opt);
+      });
+      const active = eng === 'ollama' ? (modelsData.ollama_model || list[0]) : (modelsData.gemini_model || list[0]);
+      if (active) hudModelSelect.value = active;
+    }
+  }
+
+  let latestModelsCache = null;
+  async function refreshAvailableModels() {
+    try {
+      const resp = await fetch('/api/models');
+      if (!resp.ok) return;
+      const data = await resp.json();
+      latestModelsCache = data;
+      populateModelOptions(data);
+    } catch (e) {}
+  }
+
+  async function applyEngineSelection(engineVal, modelVal) {
+    try {
+      const resp = await fetch('/api/engine', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ engine: engineVal, model: modelVal || '' })
+      });
+      const res = await resp.json();
+      if (res && res.data) {
+        latestModelsCache = res.data;
+        populateModelOptions(res.data);
+      }
+      logActivity('System', 'AI Engine Switch', `${engineVal.toUpperCase()} (${modelVal || 'default'})`);
+    } catch (e) {}
+  }
+
+  if (hudEngineSelect) {
+    hudEngineSelect.addEventListener('change', function () {
+      const eng = hudEngineSelect.value;
+      if (latestModelsCache) populateModelOptions({ ...latestModelsCache, engine: eng });
+      const chosenModel = hudModelSelect ? hudModelSelect.value : '';
+      applyEngineSelection(eng, chosenModel);
+    });
+  }
+  if (hudModelSelect) {
+    hudModelSelect.addEventListener('change', function () {
+      const mdl = hudModelSelect.value;
+      const eng = mdl.startsWith('gemini')
+        ? ((hudEngineSelect && hudEngineSelect.value === 'ollama') ? 'auto' : (hudEngineSelect ? hudEngineSelect.value : 'auto'))
+        : 'ollama';
+      if (hudEngineSelect && !mdl.startsWith('gemini')) hudEngineSelect.value = 'ollama';
+      applyEngineSelection(eng, mdl);
+    });
+  }
+
   // Initialize Web HUD on load
   window.addEventListener('DOMContentLoaded', function () {
     if (hudClock) hudClock.textContent = getCurrentTime(true);
@@ -5741,6 +6002,7 @@
       .then(function (r) { return r.json(); })
       .then(function (data) { updateTelemetry(data); })
       .catch(function () {});
+    refreshAvailableModels();
 
     initWebSocket();
     initPanelResizersAndCollapsing();

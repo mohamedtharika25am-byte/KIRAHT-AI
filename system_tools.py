@@ -19,7 +19,7 @@ import win32clipboard
 import threading
 import time
 import psutil
-from typing import Optional, List, Dict, Tuple
+from typing import Any, Optional, List, Dict, Tuple
 
 NOTES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notes.json")
 CONTACTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "contacts.json")
@@ -718,39 +718,141 @@ $n.Dispose()
 # ============================================================
 # 5. QUICK NOTES MANAGER
 # ============================================================
+_NOTES_LOCK = threading.RLock()
+
+
+def _normalize_note_entry(raw_note: Any, idx: int = 0) -> Optional[dict]:
+    if not isinstance(raw_note, dict):
+        return None
+    content = str(raw_note.get("content") if raw_note.get("content") is not None else raw_note.get("text", "")).strip()
+    title = str(raw_note.get("title") or "").strip()
+    if not title and content:
+        first_line = content.splitlines()[0].strip()
+        title = (first_line[:42] + "...") if len(first_line) > 45 else first_line
+    if not title and not content:
+        return None
+    return {
+        "id": str(raw_note.get("id") or f"note_{int(time.time() * 1000)}_{idx}"),
+        "timestamp": str(raw_note.get("timestamp") or datetime.datetime.now().isoformat(timespec="seconds")),
+        "title": title or "Untitled Note",
+        "content": content or title,
+    }
+
+
 def load_notes() -> list:
-    if os.path.exists(NOTES_FILE):
-        try:
-            with open(NOTES_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            return []
-    return []
+    with _NOTES_LOCK:
+        if os.path.exists(NOTES_FILE):
+            try:
+                with open(NOTES_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, list):
+                    normalized = []
+                    for idx, item in enumerate(data):
+                        norm = _normalize_note_entry(item, idx=idx)
+                        if norm:
+                            normalized.append(norm)
+                    return normalized
+            except Exception:
+                return []
+        return []
 
 
 def save_notes(notes: list) -> None:
-    try:
-        with open(NOTES_FILE, "w", encoding="utf-8") as f:
-            json.dump(notes, f, indent=2, ensure_ascii=False)
-    except Exception:
-        pass
+    with _NOTES_LOCK:
+        try:
+            tmp_path = NOTES_FILE + ".tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(notes, f, indent=2, ensure_ascii=False)
+            os.replace(tmp_path, NOTES_FILE)
+        except Exception:
+            pass
 
 
-def add_note(note_text: str, call_me: str = "Sir") -> str:
+def take_note(title: str, content: str, call_me: str = "Sir") -> tuple[bool, dict, str]:
+    """Saves a structured persistent note with unique ID and ISO timestamp in notes.json."""
+    clean_content = (content or "").strip()
+    clean_title = (title or "").strip()
+    if not clean_title and clean_content:
+        first_line = clean_content.splitlines()[0].strip()
+        clean_title = (first_line[:42] + "...") if len(first_line) > 45 else first_line
+    if not clean_content and clean_title:
+        clean_content = clean_title
+    if not clean_content:
+        return False, {}, f"{call_me}, note content cannot be empty."
+
     notes = load_notes()
-    timestamp = datetime.datetime.now().strftime("%Y-%m-%d %I:%M %p")
-    notes.append({"timestamp": timestamp, "text": note_text.strip()})
+    entry = {
+        "id": f"note_{int(time.time() * 1000)}_{len(notes) + 1}",
+        "timestamp": datetime.datetime.now().isoformat(timespec="seconds"),
+        "title": clean_title or "Quick Note",
+        "content": clean_content,
+    }
+    notes.append(entry)
     save_notes(notes)
-    return f"{call_me}, note saved ({timestamp}): '{note_text.strip()}'"
+    return True, entry, f"{call_me}, note saved: '**{entry['title']}**' ({entry['id']})."
 
 
-def get_notes(call_me: str = "Sir") -> str:
+def list_notes(call_me: str = "Sir") -> str:
     notes = load_notes()
     if not notes:
         return f"{call_me}, you have no saved notes."
-    formatted = [f"[{n['timestamp']}] {n['text']}" for n in notes]
-    notes_list = "\n  - ".join(formatted)
-    return f"{call_me}, here are your saved notes:\n  - {notes_list}"
+    lines = []
+    for idx, n in enumerate(notes, 1):
+        ts = n.get("timestamp", "")[:16].replace("T", " ")
+        title = n.get("title", "Note")
+        content = n.get("content", "")
+        preview = content if title.lower() == content.lower() else f"**{title}** — {content}"
+        lines.append(f"{idx}. [{ts}] {preview} (`{n.get('id')}`)")
+    return f"{call_me}, here are your saved notes:\n" + "\n".join(lines)
+
+
+def search_notes(keyword: str, call_me: str = "Sir") -> str:
+    kw = (keyword or "").strip().lower()
+    if not kw:
+        return list_notes(call_me)
+    notes = load_notes()
+    matches = [
+        n for n in notes
+        if kw in n.get("title", "").lower() or kw in n.get("content", "").lower() or kw in n.get("id", "").lower()
+    ]
+    if not matches:
+        return f"{call_me}, no saved notes matched '{keyword}'."
+    lines = [
+        f"- **{n.get('title')}**: {n.get('content')} (`{n.get('id')}`)"
+        for n in matches
+    ]
+    return f"{call_me}, found {len(matches)} matching note(s) for '{keyword}':\n" + "\n".join(lines)
+
+
+def delete_note(note_id: str, call_me: str = "Sir") -> tuple[bool, str]:
+    target = (note_id or "").strip().lower()
+    if not target:
+        return False, f"{call_me}, please specify a note ID or title to delete."
+    notes = load_notes()
+    kept = []
+    removed = None
+    for n in notes:
+        if removed is None and (
+            n.get("id", "").lower() == target
+            or n.get("title", "").lower() == target
+            or target in n.get("title", "").lower()
+        ):
+            removed = n
+            continue
+        kept.append(n)
+    if not removed:
+        return False, f"{call_me}, no note found matching '{note_id}'."
+    save_notes(kept)
+    return True, f"{call_me}, deleted note '**{removed.get('title')}**'."
+
+
+def add_note(note_text: str, call_me: str = "Sir") -> str:
+    _, _, msg = take_note("", note_text, call_me=call_me)
+    return msg
+
+
+def get_notes(call_me: str = "Sir") -> str:
+    return list_notes(call_me=call_me)
 
 
 def clear_notes(call_me: str = "Sir") -> str:

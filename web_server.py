@@ -30,6 +30,9 @@ from core import (
     is_online,
     warm_up_clients,
     get_gemini_client,
+    list_available_models,
+    set_ai_engine_config,
+    resource_guardian,
 )
 from tools import execute_system_command
 
@@ -114,10 +117,10 @@ async def get_reminders_api():
 
 
 async def reminder_watcher_loop():
-    """Single shared background watcher that broadcasts due alarms/prayers to all active WS clients."""
+    """Shared background watcher for due alarms/prayers and CPU/RAM System Guardian threshold alerts."""
     while True:
         try:
-            await asyncio.sleep(6.0)
+            await asyncio.sleep(5.0)
             from reminder_tools import check_due_reminders
             from system_tools import show_desktop_notification
             due_list = await asyncio.to_thread(check_due_reminders)
@@ -142,6 +145,21 @@ async def reminder_watcher_loop():
                         "actor": "Reminder",
                         "action": due.get("title", "Alert"),
                         "detail": due.get("message", ""),
+                        "timestamp": datetime.datetime.now().strftime("%I:%M:%S %p"),
+                    })
+
+            guard_alert = await asyncio.to_thread(resource_guardian.check_live)
+            if guard_alert and manager.active_connections:
+                for ws in list(manager.active_connections):
+                    await manager.send_json(ws, {
+                        "type": "resource_warning",
+                        "alert": guard_alert,
+                    })
+                    await manager.send_json(ws, {
+                        "type": "activity",
+                        "actor": "Guardian",
+                        "action": f"{guard_alert.get('metric')} Alert",
+                        "detail": f"Sustained {guard_alert.get('value')}% usage",
                         "timestamp": datetime.datetime.now().strftime("%I:%M:%S %p"),
                     })
         except asyncio.CancelledError:
@@ -205,6 +223,59 @@ async def sync_prayers_api(request: Request):
         country = str(body.get("country", "India") or "India").strip()
         ok, data, msg = await asyncio.to_thread(sync_prayer_times_for_city, city, country)
         return {"status": "success" if ok else "error", "message": msg, "data": data}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+@app.get("/api/notes")
+async def get_notes_api():
+    """Returns all saved persistent notes from notes.json."""
+    from system_tools import load_notes
+    return {"status": "success", "notes": load_notes()}
+
+
+@app.post("/api/notes")
+async def post_notes_api(request: Request):
+    """Creates or deletes a persistent note in notes.json."""
+    from system_tools import load_notes, take_note, delete_note
+    try:
+        body = await request.json()
+        action = str(body.get("action", "add")).strip().lower()
+        if action == "delete":
+            ok, msg = delete_note(str(body.get("id") or body.get("title") or ""))
+            return {"status": "success" if ok else "error", "message": msg, "notes": load_notes()}
+
+        title = str(body.get("title") or "").strip()
+        content = str(body.get("content") or body.get("text") or "").strip()
+        ok, entry, msg = take_note(title, content)
+        return {"status": "success" if ok else "error", "message": msg, "note": entry, "notes": load_notes()}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+@app.delete("/api/notes/{note_id}")
+async def delete_note_api(note_id: str):
+    """Deletes a saved note by ID."""
+    from system_tools import load_notes, delete_note
+    ok, msg = delete_note(note_id)
+    return {"status": "success" if ok else "error", "message": msg, "notes": load_notes()}
+
+
+@app.get("/api/models")
+async def get_models_api():
+    """Lists installed Ollama models plus Gemini presets and active engine selection."""
+    return await asyncio.to_thread(list_available_models)
+
+
+@app.post("/api/engine")
+async def post_engine_api(request: Request):
+    """Switches runtime AI engine and active model immediately without restarting server."""
+    try:
+        body = await request.json()
+        eng = str(body.get("engine") or "auto").strip().lower()
+        mdl = str(body.get("model") or "").strip()
+        ok, info, msg = await asyncio.to_thread(set_ai_engine_config, eng, mdl)
+        return {"status": "success" if ok else "error", "message": msg, "data": info}
     except Exception as e:
         return {"status": "error", "message": str(e)}
 
@@ -1030,6 +1101,31 @@ async def websocket_endpoint(websocket: WebSocket):
                     "timestamp": datetime.datetime.now().strftime("%I:%M %p"),
                     "meta": {"engine": "reminder", "source_label": "KIRAHT REMINDER"}
                 })
+                continue
+
+            if msg_type == "guardian_action":
+                g_act = str(msg_obj.get("action") or "inspect").strip().lower()
+                top_procs = msg_obj.get("top_processes") or []
+                if g_act == "inspect":
+                    lines = [
+                        f"- **{p.get('name')}** (PID `{p.get('pid')}`): CPU `{p.get('cpu_percent', 0)}%`, RAM `{p.get('ram_mb', 0)} MB`"
+                        for p in top_procs
+                    ]
+                    if not lines:
+                        from core import _get_top_resource_processes
+                        top_live = await asyncio.to_thread(_get_top_resource_processes, "CPU", 3)
+                        lines = [
+                            f"- **{p.get('name')}** (PID `{p.get('pid')}`): CPU `{p.get('cpu_percent', 0)}%`, RAM `{p.get('ram_mb', 0)} MB`"
+                            for p in top_live
+                        ]
+                    detail_msg = "Sir, top resource-consuming processes right now:\n" + "\n".join(lines)
+                    await manager.send_json(websocket, {
+                        "type": "chat_message",
+                        "role": "assistant",
+                        "content": detail_msg,
+                        "timestamp": datetime.datetime.now().strftime("%I:%M %p"),
+                        "meta": {"engine": "guardian", "source_label": "SYSTEM GUARDIAN"}
+                    })
                 continue
 
             if msg_type == "quick_action":

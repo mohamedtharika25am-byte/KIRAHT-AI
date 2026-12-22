@@ -107,11 +107,11 @@ Before any user story can be considered complete, the following quality gates mu
 **So that** regression bugs are caught instantly before committing  
 
 ##### Acceptance Criteria
-- [ ] Directory `tests/` created with `__init__.py`.
-- [ ] `tests/test_tools.py` created testing calculator, unit converter, and weather parsing logic.
-- [ ] `tests/test_reminders.py` created testing prayer time validation and reminder persistence.
-- [ ] All tests execute and pass via `python -m unittest discover tests -v`.
-- [ ] Quality gates updated to enforce test pass before git commit.
+- [x] Directory `tests/` created with `__init__.py`.
+- [x] `tests/test_tools.py` created testing calculator, unit converter, and weather parsing logic.
+- [x] `tests/test_reminders.py` created testing prayer time validation and reminder persistence.
+- [x] All tests execute and pass via `python -m unittest discover tests -v`.
+- [x] Quality gates updated to enforce test pass before git commit.
 
 ---
 
@@ -121,11 +121,11 @@ Before any user story can be considered complete, the following quality gates mu
 **So that** my quick thoughts and tasks persist locally across sessions in `notes.json`  
 
 ##### Acceptance Criteria
-- [ ] Implement `take_note(title, content)`, `list_notes()`, `search_notes(keyword)`, and `delete_note(note_id)` in `tools.py`.
-- [ ] Notes are persisted in `notes.json` with unique ID, ISO timestamp, title, and content.
-- [ ] Add `/notes` command and intent routing in `core.py`.
-- [ ] Expose REST API endpoint `GET /api/notes` and `POST /api/notes` in `web_server.py`.
-- [ ] Add a quick "Notes" shortcut chip in the Web HUD.
+- [x] Implement `take_note(title, content)`, `list_notes()`, `search_notes(keyword)`, and `delete_note(note_id)` in `tools.py`.
+- [x] Notes are persisted in `notes.json` with unique ID, ISO timestamp, title, and content.
+- [x] Add `/notes` command and intent routing in `core.py`.
+- [x] Expose REST API endpoint `GET /api/notes` and `POST /api/notes` in `web_server.py`.
+- [x] Add a quick "Notes" shortcut chip in the Web HUD.
 
 ---
 
@@ -135,10 +135,10 @@ Before any user story can be considered complete, the following quality gates mu
 **So that** the reactor feels alive and responsive to my speech  
 
 ##### Acceptance Criteria
-- [ ] Initialize `AudioContext` and `AnalyserNode` in `static/js/hud.js` when user activates Voice Mode.
-- [ ] Calculate real-time RMS audio volume from microphone input stream.
-- [ ] Modulate `.reactor-epicenter` and `.voice-wave-ring` scale/brightness in real time (e.g. `transform: scale(1 + volume * 0.35)`).
-- [ ] Smoothly disconnect audio stream and reset visualizer styles when microphone is muted or Voice Mode exits.
+- [x] Initialize `AudioContext` and `AnalyserNode` in `static/js/hud.js` when user activates Voice Mode.
+- [x] Calculate real-time RMS audio volume from microphone input stream.
+- [x] Modulate `.reactor-epicenter` and `.voice-wave-ring` scale/brightness in real time (e.g. `transform: scale(1 + volume * 0.35)`).
+- [x] Smoothly disconnect audio stream and reset visualizer styles when microphone is muted or Voice Mode exits.
 
 ---
 
@@ -148,10 +148,10 @@ Before any user story can be considered complete, the following quality gates mu
 **So that** I can change local models (e.g., `qwen2.5:3b`, `llama3.2:3b`, `mistral`) without editing config files  
 
 ##### Acceptance Criteria
-- [ ] Add endpoint `GET /api/models` in `web_server.py` fetching model tags from `http://localhost:11434/api/tags`.
-- [ ] Fall back gracefully with cached/current models if Ollama is unreachable.
-- [ ] In the Web HUD right panel (`AI & CORE STATUS`), display a dropdown showing available models.
-- [ ] Selecting a model dispatches `/engine ollama <model_name>` and updates active model badges in real time.
+- [x] Add endpoint `GET /api/models` in `web_server.py` fetching model tags from `http://localhost:11434/api/tags`.
+- [x] Fall back gracefully with cached/current models if Ollama is unreachable.
+- [x] In the Web HUD right panel (`AI & CORE STATUS`), display a dropdown showing available models.
+- [x] Selecting a model dispatches `/engine ollama <model_name>` and updates active model badges in real time.
 
 ---
 
@@ -161,11 +161,11 @@ Before any user story can be considered complete, the following quality gates mu
 **So that** I can identify rogue processes before my workstation slows down  
 
 ##### Acceptance Criteria
-- [ ] Add sliding window monitor in `core.py` background telemetry thread checking CPU/RAM.
-- [ ] If CPU or RAM exceeds 90% across 3 consecutive checks (15 seconds), dispatch high-priority warning card over WebSocket.
-- [ ] Warning card includes top 3 resource-consuming processes by CPU/memory.
-- [ ] Include one-click "Dismiss" and "Inspect Process" action buttons.
-- [ ] Add cooldown period (10 minutes) to prevent notification spam.
+- [x] Add sliding window monitor in `core.py` background telemetry thread checking CPU/RAM.
+- [x] If CPU or RAM exceeds 90% across 3 consecutive checks (15 seconds), dispatch high-priority warning card over WebSocket.
+- [x] Warning card includes top 3 resource-consuming processes by CPU/memory.
+- [x] Include one-click "Dismiss" and "Inspect Process" action buttons.
+- [x] Add cooldown period (10 minutes) to prevent notification spam.
 
 ---
 

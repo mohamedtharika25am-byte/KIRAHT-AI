@@ -1,0 +1,90 @@
+import os
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+WORKSPACE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if WORKSPACE not in sys.path:
+    sys.path.insert(0, WORKSPACE)
+
+from fastapi.testclient import TestClient
+import core
+import system_tools
+import web_server
+
+
+class TestPhase1Features(unittest.TestCase):
+    def test_notes_rest_api_crud(self):
+        client = TestClient(web_server.app)
+        with tempfile.TemporaryDirectory() as td:
+            temp_notes = os.path.join(td, "notes.json")
+            with patch.object(system_tools, "NOTES_FILE", temp_notes):
+                r_post = client.post("/api/notes", json={"title": "Lab Task", "content": "Finish OS lab record"})
+                self.assertEqual(r_post.status_code, 200)
+                body = r_post.json()
+                self.assertEqual(body["status"], "success")
+                note_id = body["note"]["id"]
+
+                r_get = client.get("/api/notes").json()
+                self.assertEqual(len(r_get["notes"]), 1)
+
+                r_del = client.delete(f"/api/notes/{note_id}").json()
+                self.assertEqual(r_del["status"], "success")
+                self.assertEqual(r_del["notes"], [])
+
+    def test_models_endpoint_and_engine_switch(self):
+        client = TestClient(web_server.app)
+        old_eng = os.environ.get("KIRAHT_ENGINE")
+        old_mdl = os.environ.get("AI_MODEL")
+        try:
+            with patch("core.ensure_ollama_running", return_value=True):
+                r_models = client.get("/api/models")
+                self.assertEqual(r_models.status_code, 200)
+                mdata = r_models.json()
+                self.assertIn("ollama_models", mdata)
+                self.assertIn("gemini_models", mdata)
+
+                r_sw = client.post("/api/engine", json={"engine": "ollama", "model": "qwen2.5:3b"})
+                self.assertEqual(r_sw.status_code, 200)
+                self.assertEqual(r_sw.json()["data"]["engine"], "ollama")
+                self.assertEqual(os.environ.get("KIRAHT_ENGINE"), "ollama")
+
+                handled, _, _, msg = core.check_deterministic_intent("/engine auto")
+                self.assertTrue(handled)
+                self.assertIn("AUTO", msg.upper())
+        finally:
+            if old_eng is None:
+                os.environ.pop("KIRAHT_ENGINE", None)
+            else:
+                os.environ["KIRAHT_ENGINE"] = old_eng
+            if old_mdl is None:
+                os.environ.pop("AI_MODEL", None)
+            else:
+                os.environ["AI_MODEL"] = old_mdl
+
+    def test_resource_guardian_threshold_and_cooldown(self):
+        guardian = core.SystemResourceGuardian(threshold=90.0, consecutive_required=3, cooldown_seconds=600.0)
+        with patch("core._get_top_resource_processes", return_value=[{"pid": 123, "name": "python.exe", "ram_mb": 420.0, "cpu_percent": 95.0}]):
+            # 1st and 2nd spikes must not fire yet
+            self.assertIsNone(guardian.evaluate_reading(95.0, 50.0, now_ts=1000.0))
+            self.assertIsNone(guardian.evaluate_reading(92.0, 50.0, now_ts=1005.0))
+            # Drop resets streak
+            self.assertIsNone(guardian.evaluate_reading(40.0, 50.0, now_ts=1010.0))
+            # 3 consecutive spikes fire alert
+            self.assertIsNone(guardian.evaluate_reading(91.0, 50.0, now_ts=1015.0))
+            self.assertIsNone(guardian.evaluate_reading(93.0, 50.0, now_ts=1020.0))
+            alert = guardian.evaluate_reading(96.0, 50.0, now_ts=1025.0)
+            self.assertIsNotNone(alert)
+            self.assertEqual(alert["metric"], "CPU")
+            self.assertEqual(len(alert["top_processes"]), 1)
+
+            # Cooldown suppresses within 10 minutes
+            self.assertIsNone(guardian.evaluate_reading(98.0, 50.0, now_ts=1030.0))
+            # After 10 minutes, alert fires again
+            alert2 = guardian.evaluate_reading(97.0, 50.0, now_ts=1700.0)
+            self.assertIsNotNone(alert2)
+
+
+if __name__ == "__main__":
+    unittest.main()

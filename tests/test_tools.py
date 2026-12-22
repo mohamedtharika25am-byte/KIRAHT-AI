@@ -1,0 +1,88 @@
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+WORKSPACE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if WORKSPACE not in sys.path:
+    sys.path.insert(0, WORKSPACE)
+
+import system_tools
+import tools
+
+
+class TestToolsAndNotes(unittest.TestCase):
+    def test_calculator_and_unit_converter(self):
+        ok, res = tools.evaluate_math("calculate 15 * 4 + 2")
+        self.assertTrue(ok)
+        self.assertIn("62", res)
+
+        ok_u, res_u = tools.convert_units("convert 10 km to miles")
+        self.assertTrue(ok_u)
+        self.assertIn("6.21", res_u)
+
+    def test_weather_parsing_mocked(self):
+        payload = json.dumps({"current_condition": [{"temp_C": "30", "weatherDesc": [{"value": "Clear"}]}]}).encode("utf-8")
+
+        class _FakeResp(io.BytesIO):
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        with patch("urllib.request.urlopen", return_value=_FakeResp(payload)):
+            ok, msg = tools.get_weather("weather in coimbatore")
+        self.assertTrue(ok)
+        self.assertIn("30", msg)
+
+    def test_persistent_notes_crud_isolated(self):
+        with tempfile.TemporaryDirectory() as td:
+            temp_notes = os.path.join(td, "notes.json")
+            with patch.object(system_tools, "NOTES_FILE", temp_notes):
+                ok, entry, msg = tools.take_note("DBMS Exam", "Unit 1 and 2 on Monday")
+                self.assertTrue(ok)
+                self.assertIn("id", entry)
+                self.assertEqual(entry["title"], "DBMS Exam")
+
+                listed = tools.list_notes()
+                self.assertIn("DBMS Exam", listed)
+
+                found = tools.search_notes("Monday")
+                self.assertIn("DBMS Exam", found)
+
+                del_ok, _ = tools.delete_note(entry["id"])
+                self.assertTrue(del_ok)
+                self.assertIn("no saved notes", tools.list_notes().lower())
+
+    def test_control_media_does_not_hijack_questions(self):
+        self.assertFalse(tools.control_media("how to play chess")[0])
+        self.assertFalse(tools.control_media("what is the next step")[0])
+        with patch("ctypes.windll.user32.keybd_event", return_value=None):
+            self.assertTrue(tools.control_media("pause music")[0])
+
+    def test_compound_open_and_type(self):
+        launches = []
+        typed = []
+        with patch("tools.launch_desktop_app", side_effect=lambda app, call_me="Sir", **kw: (launches.append(app), (True, f"{call_me}, launching {app}."))[1]), \
+             patch("system_tools.type_text_into_window", side_effect=lambda txt, app_query="", press_enter=False, wait_seconds=3.5, call_me="Sir": (typed.append((txt, app_query)), (True, f"{call_me}, typed '{txt}'."))[1]):
+            ok, msg = tools.execute_system_command("open Notepad and type hi Sanju hello")
+        self.assertTrue(ok)
+        self.assertEqual(launches, ["notepad"])
+        self.assertEqual(typed, [("hi Sanju hello", "notepad")])
+        self.assertIn("hi Sanju hello", msg)
+
+    def test_brave_default_url_open(self):
+        urls = []
+        with patch("os.startfile", side_effect=lambda u: urls.append(u)), \
+             patch("tools._get_default_browser_name", return_value="brave"):
+            ok, msg = tools.execute_system_command("open youtube")
+        self.assertTrue(ok)
+        self.assertEqual(urls, ["https://www.youtube.com"])
+        self.assertIn("Youtube", msg)
+
+
+if __name__ == "__main__":
+    unittest.main()

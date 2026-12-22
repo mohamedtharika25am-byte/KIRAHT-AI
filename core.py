@@ -650,12 +650,89 @@ def get_system_telemetry() -> Dict[str, Any]:
         "ai": {
             "engine": ai_engine,
             "provider": ai_provider,
+            "engine_pref": engine_env,
             "model": gemini_model if ("Gemini" in ai_engine) else ollama_model,
+            "ollama_model": ollama_model,
+            "gemini_model": gemini_model,
             "online": online,
             "ollama_connected": ollama_connected,
         },
         "security": "WRITE MODE" if are_writes_allowed() else "SAFE MODE",
     }
+
+
+def _get_top_resource_processes(metric: str = "cpu", limit: int = 3) -> List[Dict[str, Any]]:
+    """Collects top resource-consuming processes safely for threshold alerts."""
+    procs: List[Dict[str, Any]] = []
+    for p in psutil.process_iter(["pid", "name", "memory_info", "cpu_percent"]):
+        try:
+            pid = int(p.info.get("pid") or 0)
+            name = str(p.info.get("name") or "")
+            if pid <= 4 or "idle" in name.lower():
+                continue
+            mem_info = p.info.get("memory_info")
+            ram_mb = round((mem_info.rss / (1024 * 1024)), 1) if mem_info else 0.0
+            cpu_val = round(float(p.info.get("cpu_percent") or 0.0), 1)
+            procs.append({"pid": pid, "name": name, "ram_mb": ram_mb, "cpu_percent": cpu_val})
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    sort_key = (lambda x: x["ram_mb"]) if metric == "RAM" else (lambda x: (x["cpu_percent"], x["ram_mb"]))
+    procs.sort(key=sort_key, reverse=True)
+    return procs[:max(1, limit)]
+
+
+class SystemResourceGuardian:
+    """Monitors CPU/RAM thresholds and emits cooldown-gated alerts after 3 consecutive spikes."""
+
+    def __init__(self, threshold: float = 90.0, consecutive_required: int = 3, cooldown_seconds: float = 600.0):
+        self.threshold = float(threshold)
+        self.consecutive_required = int(consecutive_required)
+        self.cooldown_seconds = float(cooldown_seconds)
+        self._cpu_streak = 0
+        self._ram_streak = 0
+        self._last_alert_ts = 0.0
+
+    def evaluate_reading(self, cpu_pct: float, ram_pct: float, now_ts: Optional[float] = None) -> Optional[Dict[str, Any]]:
+        ts = time.time() if now_ts is None else float(now_ts)
+        self._cpu_streak = self._cpu_streak + 1 if float(cpu_pct) > self.threshold else 0
+        self._ram_streak = self._ram_streak + 1 if float(ram_pct) > self.threshold else 0
+
+        breached_metric = None
+        breached_val = 0.0
+        if self._cpu_streak >= self.consecutive_required:
+            breached_metric = "CPU"
+            breached_val = round(float(cpu_pct), 1)
+        elif self._ram_streak >= self.consecutive_required:
+            breached_metric = "RAM"
+            breached_val = round(float(ram_pct), 1)
+
+        if not breached_metric:
+            return None
+        if self._last_alert_ts > 0 and (ts - self._last_alert_ts) < self.cooldown_seconds:
+            return None
+
+        self._last_alert_ts = ts
+        top_procs = _get_top_resource_processes(metric=breached_metric, limit=3)
+        return {
+            "id": f"guard_{int(ts)}",
+            "metric": breached_metric,
+            "value": breached_val,
+            "cpu": round(float(cpu_pct), 1),
+            "ram": round(float(ram_pct), 1),
+            "top_processes": top_procs,
+            "timestamp": datetime.datetime.now().strftime("%I:%M %p"),
+        }
+
+    def check_live(self) -> Optional[Dict[str, Any]]:
+        try:
+            cpu_pct = float(psutil.cpu_percent(interval=None))
+            ram_pct = float(psutil.virtual_memory().percent)
+            return self.evaluate_reading(cpu_pct, ram_pct)
+        except Exception:
+            return None
+
+
+resource_guardian = SystemResourceGuardian()
 
 
 # =====================================================================
@@ -708,6 +785,74 @@ def search_web(query: str, max_results: int = 3) -> str:
 # =====================================================================
 # 6. MODEL CLIENTS (GEMINI & OLLAMA)
 # =====================================================================
+def list_available_models() -> Dict[str, Any]:
+    """Fetches installed Ollama models via /api/tags with graceful offline fallback plus Gemini presets."""
+    load_dotenv()
+    host = os.getenv("OLLAMA_HOST", "http://localhost:11434").strip().rstrip("/") or "http://localhost:11434"
+    if not host.startswith(("http://", "https://")):
+        host = f"http://{host}"
+
+    cur_engine = os.getenv("KIRAHT_ENGINE", "auto").strip().lower() or "auto"
+    cur_ollama = os.getenv("AI_MODEL", "qwen2.5:3b").strip() or "qwen2.5:3b"
+    cur_gemini = _resolve_gemini_model()
+
+    ollama_models: List[str] = []
+    ollama_online = False
+    try:
+        with _NO_PROXY_OPENER.open(f"{host}/api/tags", timeout=1.5) as resp:
+            if resp.status == 200:
+                payload = json.loads(resp.read().decode("utf-8"))
+                for item in payload.get("models", []):
+                    name = str(item.get("name") or item.get("model") or "").strip()
+                    if name and name not in ollama_models:
+                        ollama_models.append(name)
+                ollama_online = True
+    except Exception:
+        ollama_online = False
+
+    if cur_ollama and cur_ollama not in ollama_models:
+        ollama_models.insert(0, cur_ollama)
+
+    gemini_models = []
+    for gm in (cur_gemini, "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3-flash-preview"):
+        if gm and gm not in gemini_models:
+            gemini_models.append(gm)
+
+    active_model = cur_ollama if cur_engine == "ollama" else cur_gemini
+    return {
+        "status": "success",
+        "engine": cur_engine,
+        "ollama_online": ollama_online,
+        "ollama_models": ollama_models,
+        "gemini_models": gemini_models,
+        "ollama_model": cur_ollama,
+        "gemini_model": cur_gemini,
+        "active_model": active_model,
+    }
+
+
+def set_ai_engine_config(engine: str = "auto", model: str = "", call_me: str = "Sir") -> Tuple[bool, Dict[str, Any], str]:
+    """Updates runtime AI engine ('auto', 'gemini', 'ollama') and target model dynamically."""
+    eng = (engine or "auto").strip().lower()
+    if eng not in ("auto", "gemini", "ollama"):
+        return False, list_available_models(), f"{call_me}, unsupported engine '{engine}'. Choose auto, gemini, or ollama."
+
+    os.environ["KIRAHT_ENGINE"] = eng
+    mdl = (model or "").strip()
+    if mdl:
+        if eng == "gemini" or (eng == "auto" and mdl.startswith("gemini")):
+            os.environ["GEMINI_MODEL"] = mdl
+        else:
+            os.environ["AI_MODEL"] = mdl
+
+    if eng == "ollama":
+        ensure_ollama_running(wait_seconds=3.0)
+
+    info = list_available_models()
+    chosen_mdl = info["ollama_model"] if eng == "ollama" else info["gemini_model"]
+    return True, info, f"{call_me}, AI engine switched to '{eng.upper()}' (active model: {chosen_mdl})."
+
+
 def get_client_and_model():
     """Initializes and caches Ollama configuration."""
     global _CACHED_OLLAMA_CLIENT, _CACHED_OLLAMA_HOST
@@ -1710,6 +1855,13 @@ def check_deterministic_intent(user_text: str, call_me: str = "Sir") -> Tuple[bo
             mem["user_name"] = new_name
             save_memory(mem)
             return True, "memory", "update_name", f"Profile updated. Registered user name: {new_name}, {call_me}."
+
+    if lower.startswith("/engine"):
+        parts = cleaned.split(None, 2)
+        target_eng = parts[1].strip().lower() if len(parts) > 1 else "auto"
+        target_mdl = parts[2].strip() if len(parts) > 2 else ""
+        _, _, eng_msg = set_ai_engine_config(target_eng, target_mdl, call_me=call_me)
+        return True, "system", "switch_engine", eng_msg
 
     # 2. Math & Calculator Intent
     from tools import evaluate_math
