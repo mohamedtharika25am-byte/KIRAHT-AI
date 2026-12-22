@@ -2440,15 +2440,72 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
                     return True, open_folder(target_item, call_me=call_me)
                 return True, open_system_item(resolved, call_me=call_me)
 
-    # 22.1 Compound Open Command: "open <app> and <action>" (e.g. "open whatsapp and check ...", "open chrome and search ...")
-    compound_open = re.search(r"^(?:please\s+)?(?:open|launch|start|run)\s+([a-zA-Z0-9_\-\s]+?)\s+and\s+(.+)$", cleaned)
-    if compound_open:
-        primary_app = compound_open.group(1).strip()
-        secondary_action = compound_open.group(2).strip()
-        clean_cand = APP_ALIASES.get(primary_app, primary_app)
+    # 22.1 Compound Open Command: "open <app> and <action>" (e.g. "open Notepad and type hi Sanju hello")
+    raw_compound = re.search(
+        r"^(?:please\s+)?(?:(?:hey|hi|hello)\s+(?:kiraht|kirath|kira)(?:\s+ai)?[\s,]+)?(?:please\s+)?(?:open|launch|start|run)\s+([a-zA-Z0-9_\-\s]+?)\s+(?:and|then|&)\s+(.+)$",
+        user_text.strip(),
+        re.IGNORECASE,
+    )
+    if raw_compound:
+        primary_app = raw_compound.group(1).strip()
+        secondary_raw = raw_compound.group(2).strip()
+        primary_low = primary_app.lower()
+        clean_cand = APP_ALIASES.get(primary_low, primary_low)
         app_info = find_installed_app(clean_cand)
-        if app_info or primary_app in ("whatsapp", "chrome", "notepad", "spotify", "vscode", "vs code", "calculator", "word", "excel", "edge"):
-            launched, msg = launch_desktop_app(primary_app, call_me=call_me)
+        is_known_desktop = bool(
+            app_info
+            or clean_cand in APP_COMMANDS
+            or primary_low in ("whatsapp", "chrome", "notepad", "spotify", "vscode", "vs code", "calculator", "word", "excel", "edge", "brave")
+        )
+        if is_known_desktop:
+            launched, msg = launch_desktop_app(primary_low, call_me=call_me)
+            type_sec = re.search(
+                r"^(?:type|write|enter|input|fill)(?:\s+(?:this|text|the\s+message))?[\s:]+(.+)$",
+                secondary_raw,
+                re.IGNORECASE | re.DOTALL,
+            )
+            if type_sec:
+                from system_tools import type_text_into_window
+                typed_text = type_sec.group(1).strip().strip('"').strip("'")
+                t_ok, t_msg = type_text_into_window(typed_text, app_query=clean_cand, call_me=call_me)
+                if t_ok:
+                    return True, f"{call_me}, opened {primary_app.title()} and typed '{typed_text}'."
+                return True, f"{msg} ({t_msg})"
+
+            # Try delegating any other secondary action recursively (e.g. "open chrome and search ...")
+            time.sleep(0.5)
+            sub_ok, sub_msg = execute_system_command(secondary_raw, call_me=call_me)
+            if sub_ok:
+                return True, f"{msg}\n{sub_msg}"
+            return True, msg
+
+    # 22.1b Standalone Type / Write Text Command ("type hi Sanju hello", "type hello in notepad")
+    type_in_app = re.search(
+        r"^(?:please\s+)?(?:type|write|enter)\s+(.+?)\s+(?:in|into|inside|on)\s+(notepad|word|chrome|brave|edge|vscode|vs code|whatsapp|active window|this window)$",
+        user_text.strip(),
+        re.IGNORECASE,
+    )
+    if type_in_app:
+        from system_tools import type_text_into_window, find_window_by_app_query
+        payload = type_in_app.group(1).strip().strip('"').strip("'")
+        tgt_app = type_in_app.group(2).strip().lower()
+        app_arg = "" if "window" in tgt_app else APP_ALIASES.get(tgt_app, tgt_app)
+        if app_arg and not find_window_by_app_query(app_arg):
+            launch_desktop_app(app_arg, call_me=call_me)
+        _, t_msg = type_text_into_window(payload, app_query=app_arg, call_me=call_me)
+        return True, t_msg
+
+    type_direct = re.search(
+        r"^(?:please\s+)?(?:type|write)\s+(?:this\s+|text\s+)?(.+)$",
+        user_text.strip(),
+        re.IGNORECASE,
+    )
+    if type_direct and len(user_text.strip()) < 220:
+        from system_tools import type_text_into_window
+        payload = type_direct.group(1).strip().strip('"').strip("'")
+        if payload and not re.search(r"\b(?:code|script|program|essay|story|letter|email|file|note)\b", payload, re.IGNORECASE):
+            _, t_msg = type_text_into_window(payload, app_query="", call_me=call_me)
+            return True, t_msg
     # 22.2 Browser-Specific Open Commands (Chrome, Brave, Edge, Web)
     # e.g. "opwn in chrome", "open in chrome", "then open it in brave", "open that in brave", "open in web"
     browser_only_match = re.search(

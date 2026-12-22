@@ -1921,3 +1921,68 @@ def adjust_screen_brightness(delta: int, call_me: str = "Sir") -> str:
         target = max(0, min(100, 50 + delta))
         return set_screen_brightness(target, call_me)
 
+
+def type_text_into_window(
+    text: str,
+    app_query: str = "",
+    press_enter: bool = False,
+    wait_seconds: float = 3.5,
+    call_me: str = "Sir",
+) -> tuple[bool, str]:
+    """
+    Focuses target application window (waiting briefly if just launched) and types Unicode text
+    using kernel-level Windows SendInput (works cleanly in WinUI 3 Notepad, browsers, VS Code, etc.).
+    """
+    import ctypes
+
+    payload = (text or "").strip("\r")
+    if not payload:
+        return False, f"{call_me}, no text was provided to type."
+
+    clean_app = (app_query or "").strip()
+    if clean_app:
+        hwnd = None
+        deadline = time.time() + max(0.3, wait_seconds)
+        while time.time() < deadline:
+            hwnd = find_window_by_app_query(clean_app)
+            if hwnd:
+                break
+            time.sleep(0.15)
+        if not hwnd:
+            return False, f"{call_me}, could not find an open {clean_app.title()} window to type into."
+        force_foreground_window(hwnd)
+        time.sleep(0.35)
+
+    user32 = ctypes.windll.user32
+    extra = ctypes.c_ulong(0)
+    KEYEVENTF_UNICODE = 0x0004
+    KEYEVENTF_KEYUP = 0x0002
+
+    try:
+        for ch in payload:
+            if ch == "\n":
+                _send_hardware_key(0x0D)  # VK_RETURN
+                time.sleep(0.02)
+                continue
+            code_unit = ord(ch)
+            ii_down = _Input_I()
+            ii_down.ki = _KeyBdInput(0, code_unit, KEYEVENTF_UNICODE, 0, ctypes.pointer(extra))
+            inp_down = _Input(ctypes.c_ulong(1), ii_down)
+
+            ii_up = _Input_I()
+            ii_up.ki = _KeyBdInput(0, code_unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, ctypes.pointer(extra))
+            inp_up = _Input(ctypes.c_ulong(1), ii_up)
+
+            user32.SendInput(1, ctypes.pointer(inp_down), ctypes.sizeof(inp_down))
+            user32.SendInput(1, ctypes.pointer(inp_up), ctypes.sizeof(inp_up))
+            time.sleep(0.008)
+
+        if press_enter:
+            time.sleep(0.05)
+            _send_hardware_key(0x0D)
+
+        dest = f" inside {clean_app.title()}" if clean_app else ""
+        return True, f"{call_me}, typed '{payload[:80]}'{dest}."
+    except Exception as err:
+        return False, f"{call_me}, failed to type text: {err}"
+

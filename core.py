@@ -349,6 +349,24 @@ def build_system_prompt(memory: dict) -> str:
         f"  ```WHATSAPP:dharma:::https://pin.it/DLsW6wVCQ\n"
         f"  ```\n"
         f"  The backend server automatically looks up contacts, launches WhatsApp Desktop, and delivers the message.\n\n"
+        f"SYSTEM & DESKTOP AUTOMATION TOOLS DIRECTIVE (FULL ACCESS EVEN IN NEW CHATS):\n"
+        f"- You HAVE DIRECT FULL SYSTEM ACCESS on {call_me}'s Windows 11 laptop via KIRAHT's System Tools & Automation Engine.\n"
+        f"- Available real actions you can trigger immediately:\n"
+        f"  1. Launch, close, switch, minimize, maximize, or restore ANY app (Notepad, Brave, Chrome, VS Code, Calculator, Explorer, Spotify, Task Manager, WhatsApp, etc.).\n"
+        f"  2. Open any website, URL, YouTube search, or Google search in Brave/Chrome/Edge.\n"
+        f"  3. Type text directly into Notepad, browsers, or active windows.\n"
+        f"  4. Control volume, mute/unmute, mic, screen brightness, media playback, Wi-Fi status, battery/CPU/RAM telemetry, clipboard, screenshots, alarms, timers, and prayer reminders.\n"
+        f"- STRICT PROHIBITION: NEVER claim 'I am a text AI', 'I cannot open apps', 'I cannot type on your screen', or 'I do not have access to your computer'.\n"
+        f"- Whenever the user asks you to perform a desktop/browser/system action or multi-step task in natural language or Tanglish (and it didn't already run via fast intent), emit one or more structured blocks in your response:\n"
+        f"  * To run any system/app/browser/hardware/timer/alarm command:\n"
+        f"    ```SYS_CMD:<command>\n"
+        f"    ```\n"
+        f"    Example: ```SYS_CMD:open notepad``` or ```SYS_CMD:open youtube in brave``` or ```SYS_CMD:set timer for 5 minutes```\n"
+        f"  * To launch/focus an app and type text into it:\n"
+        f"    ```TYPE_TEXT:<app_name_or_active>:::<exact text to type>\n"
+        f"    ```\n"
+        f"    Example: ```TYPE_TEXT:notepad:::hi Sanju hello```\n"
+        f"  You may emit multiple blocks in sequence for multi-step commands! The backend intercepts them automatically, runs the Windows tools in real time, and replaces the block with execution results.\n\n"
         f"Tone and Rules:\n"
         f"1. {response_style}\n"
         f"2. Be razor-sharp, direct, and factual. Never add conversational filler.\n"
@@ -2120,6 +2138,49 @@ async def process_user_message_stream(
         replacement = f"> **[WhatsApp {action_verb}]** {wa_res}"
         final_text = final_text.replace(m.group(0), replacement)
         yield {"type": "activity", "actor": "Tool", "action": f"WhatsApp {action_verb}", "detail": f"{action_verb} to {wa_target}: {wa_msg[:50]}"}
+
+    # Post-generation System Tool Interception (SYS_CMD blocks from Gemini/Ollama)
+    sys_cmd_matches = list(re.finditer(r"```SYS_CMD:\s*(.*?)\s*```", final_text, re.DOTALL))
+    for m in sys_cmd_matches:
+        cmd_str = m.group(1).strip()
+        if not cmd_str:
+            final_text = final_text.replace(m.group(0), "")
+            continue
+        from tools import execute_system_command
+        from reminder_tools import handle_reminder_intent
+        rem_ok, _, _, rem_res = await asyncio.to_thread(handle_reminder_intent, cmd_str, call_me)
+        if rem_ok:
+            exec_res = rem_res
+            if isinstance(exec_res, str) and exec_res.startswith("__TIMER__:"):
+                parts = exec_res.split(":", 2)
+                secs = max(1, int(parts[1])) if len(parts) > 1 and parts[1].isdigit() else 60
+                lbl = parts[2].strip() if len(parts) > 2 and parts[2].strip() else "Timer"
+                yield {"type": "timer_start", "seconds": secs, "label": lbl}
+                exec_res = f"{call_me}, countdown timer '{lbl}' started for {secs}s."
+        else:
+            sys_ok, sys_out = await asyncio.to_thread(execute_system_command, cmd_str, call_me)
+            exec_res = sys_out if sys_ok else f"{call_me}, executed command '{cmd_str}'."
+        replacement = f"> **[System Executed]** {exec_res}"
+        final_text = final_text.replace(m.group(0), replacement)
+        yield {"type": "activity", "actor": "Tool", "action": "AI System Action", "detail": cmd_str[:80]}
+
+    # Post-generation Type Text Interception (TYPE_TEXT:<app>:::<text>)
+    type_matches = list(re.finditer(r"```TYPE_TEXT:([^:\n]+):::\s*(.*?)\s*```", final_text, re.DOTALL))
+    for m in type_matches:
+        tgt_app = m.group(1).strip().lower()
+        text_payload = m.group(2)
+        from tools import launch_desktop_app, APP_ALIASES
+        from system_tools import type_text_into_window, find_window_by_app_query
+        if tgt_app in ("active", "current", "none", "window", ""):
+            norm_app = ""
+        else:
+            norm_app = APP_ALIASES.get(tgt_app, tgt_app)
+            if not await asyncio.to_thread(find_window_by_app_query, norm_app):
+                await asyncio.to_thread(launch_desktop_app, norm_app, call_me)
+        t_ok, t_res = await asyncio.to_thread(type_text_into_window, text_payload, norm_app, False, 3.5, call_me)
+        replacement = f"> **[Typed Input]** {t_res}"
+        final_text = final_text.replace(m.group(0), replacement)
+        yield {"type": "activity", "actor": "Tool", "action": "Typed Text", "detail": f"{tgt_app}: {text_payload[:50]}"}
 
     # Post-generation Folder Interception (Interception of FOLDER_CREATE blocks)
     from file_tools import safe_create_or_modify_file, create_folder, safe_delete_folder, safe_delete_file, resolve_path
