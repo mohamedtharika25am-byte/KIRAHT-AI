@@ -948,12 +948,33 @@ def close_app(app_name: str, call_me: str = "Sir") -> str:
     return f"{call_me}, no active process found for {clean_name.title()}."
 
 
+def _get_default_browser_name() -> str:
+    """Detects Windows HTTPS default browser name ('brave', 'chrome', 'edge', or '')."""
+    try:
+        import winreg
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
+        ) as key:
+            prog_id, _ = winreg.QueryValueEx(key, "ProgId")
+            pl = str(prog_id).lower()
+            if "brave" in pl:
+                return "brave"
+            if "chrome" in pl:
+                return "chrome"
+            if "edge" in pl:
+                return "edge"
+    except Exception:
+        pass
+    return ""
+
+
 def _open_url_visible(url: str, target_browser: str = "") -> str:
     """
-    Opens a URL in the specified or Windows default browser visibly with --new-tab and brings it to foreground.
-    Works reliably even when called from a detached background Web HUD server process.
+    Opens a URL reliably in the default or requested browser.
+    Uses Windows Shell activation (os.startfile / webbrowser.open) for the default browser
+    so active profiles (e.g. Brave Default/Profile 1) receive tabs and focus cleanly.
     """
-    import winreg
     browser_exes = {
         "brave": [
             r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
@@ -971,52 +992,51 @@ def _open_url_visible(url: str, target_browser: str = "") -> str:
         ],
     }
 
-    preferred_browser = (target_browser or "").strip().lower()
-    if preferred_browser not in browser_exes:
-        preferred_browser = ""
-        try:
-            with winreg.OpenKey(
-                winreg.HKEY_CURRENT_USER,
-                r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
-            ) as key:
-                prog_id, _ = winreg.QueryValueEx(key, "ProgId")
-                pl = str(prog_id).lower()
-                if "brave" in pl:
-                    preferred_browser = "brave"
-                elif "chrome" in pl:
-                    preferred_browser = "chrome"
-                elif "edge" in pl:
-                    preferred_browser = "edge"
-        except Exception:
-            pass
+    default_browser = _get_default_browser_name()
+    req_browser = (target_browser or "").strip().lower()
 
-    if preferred_browser:
-        for exe in browser_exes.get(preferred_browser, []):
+    # For default browser (or when explicit browser IS already Windows default), use native ShellExecute
+    if not req_browser or req_browser not in browser_exes or req_browser == default_browser:
+        try:
+            os.startfile(url)
+            return req_browser or default_browser or "browser"
+        except Exception:
+            try:
+                webbrowser.open(url)
+                return req_browser or default_browser or "browser"
+            except Exception:
+                pass
+
+    # Explicit non-default browser launch (e.g. 'open youtube in chrome' while Brave is default)
+    launch_browser = req_browser if req_browser in browser_exes else default_browser
+    if launch_browser:
+        for exe in browser_exes.get(launch_browser, []):
             if os.path.exists(exe):
                 try:
-                    creation_flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0
-                    subprocess.Popen(
-                        [exe, "--new-tab", url],
-                        creationflags=creation_flags,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        stdin=subprocess.DEVNULL,
-                        close_fds=True,
-                    )
-                    time.sleep(0.2)
+                    kwargs = {
+                        "stdout": subprocess.DEVNULL,
+                        "stderr": subprocess.DEVNULL,
+                        "stdin": subprocess.DEVNULL,
+                        "close_fds": True,
+                    }
+                    if os.name == "nt":
+                        kwargs["creationflags"] = 0x08000000 | 0x00000200
+                    args = [exe, "--single-argument", url] if launch_browser == "brave" else [exe, url]
+                    subprocess.Popen(args, **kwargs)
+                    time.sleep(0.25)
                     try:
-                        switch_to_app_window(preferred_browser, call_me="Sir")
+                        switch_to_app_window(launch_browser, call_me="Sir")
                     except Exception:
                         pass
-                    return preferred_browser
+                    return launch_browser
                 except Exception:
                     pass
 
     try:
-        os.startfile(url)
-    except Exception:
         webbrowser.open(url)
-    return preferred_browser or "browser"
+    except Exception:
+        pass
+    return launch_browser or "browser"
 
 
 def open_web(site_name: str, search_query: str = "", call_me: str = "Sir") -> str:

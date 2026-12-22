@@ -157,7 +157,7 @@ def is_ollama_connected() -> bool:
 
 
 def ensure_ollama_running(wait_seconds: float = 3.0) -> bool:
-    """Ensures local Ollama server is running on OLLAMA_HOST, starting 'ollama serve' detached if needed."""
+    """Ensures local Ollama server is running silently on OLLAMA_HOST without spawning terminal popups."""
     global _CACHED_OLLAMA_OK, _OLLAMA_START_ATTEMPT_TS
     host = os.getenv("OLLAMA_HOST", "http://localhost:11434").strip() or "http://localhost:11434"
     if _probe_ollama_http(host, timeout=0.5):
@@ -171,25 +171,52 @@ def ensure_ollama_running(wait_seconds: float = 3.0) -> bool:
     now_ts = time.time()
     if now_ts - _OLLAMA_START_ATTEMPT_TS >= 15.0:
         _OLLAMA_START_ATTEMPT_TS = now_ts
-        candidates = [
-            shutil.which("ollama"),
-            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama.exe"),
-            r"C:\Program Files\Ollama\ollama.exe",
+        tray_candidates = [
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama app.exe"),
+            r"C:\Program Files\Ollama\ollama app.exe",
         ]
-        exe_path = next((p for p in candidates if p and os.path.exists(p)), None)
-        if exe_path:
+        tray_exe = next((p for p in tray_candidates if p and os.path.exists(p)), None)
+        started = False
+
+        # Prefer Windows GUI tray app so child llama-server.exe never opens a Windows Terminal window
+        if os.name == "nt" and tray_exe:
             try:
-                creation_flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0
                 subprocess.Popen(
-                    [exe_path, "serve"],
-                    creationflags=creation_flags,
+                    [tray_exe],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     stdin=subprocess.DEVNULL,
                     close_fds=True,
                 )
+                started = True
             except Exception:
-                pass
+                started = False
+
+        if not started:
+            cli_candidates = [
+                shutil.which("ollama"),
+                os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama.exe"),
+                r"C:\Program Files\Ollama\ollama.exe",
+            ]
+            exe_path = next((p for p in cli_candidates if p and os.path.exists(p)), None)
+            if exe_path:
+                try:
+                    kwargs: Dict[str, Any] = {
+                        "stdout": subprocess.DEVNULL,
+                        "stderr": subprocess.DEVNULL,
+                        "stdin": subprocess.DEVNULL,
+                        "close_fds": True,
+                    }
+                    if os.name == "nt":
+                        # CREATE_NO_WINDOW (0x08000000) prevents Windows Terminal from popping up for child llama-server.exe
+                        kwargs["creationflags"] = 0x08000000 | 0x00000200
+                        si = subprocess.STARTUPINFO()
+                        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                        si.wShowWindow = 0  # SW_HIDE
+                        kwargs["startupinfo"] = si
+                    subprocess.Popen([exe_path, "serve"], **kwargs)
+                except Exception:
+                    pass
 
     deadline = time.time() + max(0.5, wait_seconds)
     while time.time() < deadline:
@@ -741,7 +768,7 @@ def _bg_warm_gemini() -> None:
 def _bg_warm_ollama() -> None:
     global _IS_WARMING_OLLAMA
     try:
-        ensure_ollama_running(wait_seconds=4.0)
+        ensure_ollama_running(wait_seconds=10.0)
     except Exception:
         pass
     finally:

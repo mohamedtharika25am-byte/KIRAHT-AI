@@ -54,5 +54,14 @@
     "country": "India"
   },
   "alarms": [],
-  "last_triggered_id": ""
+  "last_triggered_id": "",
+  "memorable_dates": [
+    {
+      "id": "mem_1796636848509",
+      "date": "2026-11-27",
+      "title": "My birth day",
+      "category": "birthday",
+      "yearly": true
+    }
+  ]
 }
