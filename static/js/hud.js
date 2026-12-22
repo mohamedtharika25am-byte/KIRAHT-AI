@@ -3723,7 +3723,9 @@
 
   function formatMarkdown(raw) {
     if (!raw) return '';
-    let text = escapeHtml(raw);
+    // Hide raw internal AI action tags while streaming so users see a clean status pill instead
+    let sanitized = raw.replace(/```(?:SYS_CMD|TYPE_TEXT|WHATSAPP|FOLDER_CREATE|DELETE_TARGET):[\s\S]*?(?:```|$)/g, '\n> ⚡ *Executing KIRAHT action...*\n');
+    let text = escapeHtml(sanitized);
 
     // 1. Tactical QR Code Preview Card: ![QR Code](url)
     text = text.replace(/!\[(?:QR Code|QR)\]\(([^)]+)\)/gi, function (match, url) {

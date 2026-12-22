@@ -667,18 +667,20 @@ def verify_and_ensure_ollama(model: str, initial_host: str) -> tuple[ollama.Clie
             print(f"\n[i] Ollama server is not running on {initial_host}.")
             print(f"[*] Starting local Ollama service in the background ('{ollama_bin} serve')...")
 
-            flags = 0
+            popen_kwargs = {
+                "stdout": subprocess.DEVNULL,
+                "stderr": subprocess.DEVNULL,
+                "stdin": subprocess.DEVNULL,
+                "close_fds": sys.platform != "win32",
+            }
             if sys.platform == "win32":
-                flags = subprocess.CREATE_NO_WINDOW | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+                popen_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+                si = subprocess.STARTUPINFO()
+                si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                si.wShowWindow = 0
+                popen_kwargs["startupinfo"] = si
             try:
-                subprocess.Popen(
-                    [ollama_bin, "serve"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    stdin=subprocess.DEVNULL,
-                    creationflags=flags,
-                    close_fds=True if sys.platform != "win32" else False,
-                )
+                subprocess.Popen([ollama_bin, "serve"], **popen_kwargs)
             except Exception as e:
                 print(f"[!] Could not launch Ollama daemon automatically: {e}")
 

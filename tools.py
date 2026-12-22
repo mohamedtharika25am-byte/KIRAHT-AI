@@ -537,6 +537,9 @@ def scan_installed_apps() -> dict:
             ["powershell", "-NoProfile", "-Command", "Get-StartApps | ConvertTo-Json -Compress"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=0x08000000 if os.name == "nt" else 0,
             timeout=10,
         )
         if res.returncode == 0 and res.stdout.strip():
@@ -915,6 +918,9 @@ def close_app(app_name: str, call_me: str = "Sir") -> str:
                 ["taskkill", "/f", "/im", proc],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=0x08000000 if os.name == "nt" else 0,
             )
             if res.returncode == 0:
                 closed_any = True
@@ -1494,7 +1500,10 @@ def control_media(action_text: str, call_me: str = "Sir") -> tuple[bool, str]:
     """
     Controls media playback natively in Windows (Spotify, YouTube, Media Player).
     """
-    cleaned = action_text.strip().lower()
+    cleaned = re.sub(r"[?!.,;]+$", "", action_text.strip().lower()).strip()
+    if not cleaned or "youtube" in cleaned or re.search(r"^(?:what|how|why|when|where|who|which|explain|write|create|open|search)\b", cleaned):
+        return False, ""
+
     actions = {
         "play pause": (VK_MEDIA_PLAY_PAUSE, "toggled media playback"),
         "play/pause": (VK_MEDIA_PLAY_PAUSE, "toggled media playback"),
@@ -1520,7 +1529,7 @@ def control_media(action_text: str, call_me: str = "Sir") -> tuple[bool, str]:
     matched_vk = None
     matched_desc = None
     for pattern, (vk, desc) in actions.items():
-        if re.search(rf"\b{pattern}\b", cleaned):
+        if re.match(rf"^(?:please\s+|just\s+)?{re.escape(pattern)}(?:\s+(?:the\s+)?(?:music|song|track|audio|video|media|playback|now|please))*\s*$", cleaned):
             matched_vk = vk
             matched_desc = desc
             break
@@ -2051,7 +2060,7 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
 
     # 16. YouTube Search with Query (Voice & Desktop Action)
     yt_match = (
-        re.search(r"^(?:please\s+)?(?:open\s+)?youtube\s+(?:and\s+)?search(?:\s+for)?\s+(.+)$", cleaned)
+        re.search(r"^(?:please\s+)?(?:open\s+)?youtube\s+(?:and\s+)?(?:search(?:\s+for)?|play)\s+(.+)$", cleaned)
         or re.search(r"^(?:please\s+)?search\s+(?:on\s+|in\s+)?youtube\s+(?:for\s+)?(.+)$", cleaned)
         or re.search(r"^(?:please\s+)?search\s+(.+)\s+(?:on|in)\s+youtube$", cleaned)
         or re.search(r"^(?:please\s+)?play\s+(.+)\s+(?:on|in)\s+youtube$", cleaned)
@@ -2074,14 +2083,14 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
         query = re.sub(r"^(?:for|about)\s+", "", query, flags=re.IGNORECASE).strip()
         return True, open_web("google", search_query=query, call_me=call_me)
 
-    # 18. Open Web Destinations & Websites (Voice & Desktop Action, skip if explicit browser target specified)
+    # 18. Open Web Destinations & Websites (single-target only so compound commands like 'open youtube and ...' aren't truncated)
     has_explicit_browser = bool(re.search(r"\bin\s+(?:chrome|google chrome|brave|brave browser|edge|web|browser|default browser)\b", cleaned))
     web_match = None
     if not has_explicit_browser:
         web_match = (
-            re.search(r"^(?:please\s+)?(?:open|go to|launch|start)\s+(?:the\s+)?(?:website\s+|site\s+|web\s+)?(youtube|google|github|gmail|linkedin|twitter|reddit|instagram|facebook|netflix|spotify|chatgpt|wikipedia|amazon|canva|pinterest|flipkart)\b", cleaned)
-            or re.search(r"^(?:please\s+)?(?:open|go to|launch|start)\s+(?:the\s+)?(?:website\s+|site\s+|web\s+)?([a-zA-Z0-9\-]+\.(?:com|org|net|io|in|edu|gov))\b", cleaned)
-            or re.search(r"^(youtube|google|github|gmail|linkedin|twitter|reddit|instagram|facebook|netflix|spotify|chatgpt|wikipedia|amazon|canva|pinterest|flipkart)\s+(?:ah\s+)?(?:open\s+pannu|podu|open)\b", cleaned)
+            re.search(r"^(?:please\s+)?(?:open|go to|launch|start)\s+(?:the\s+)?(?:website\s+|site\s+|web\s+)?(youtube|google|github|gmail|linkedin|twitter|reddit|instagram|facebook|netflix|spotify|chatgpt|wikipedia|amazon|canva|pinterest|flipkart)(?:\s+(?:app|site|website|page|now|please))*\s*$", cleaned)
+            or re.search(r"^(?:please\s+)?(?:open|go to|launch|start)\s+(?:the\s+)?(?:website\s+|site\s+|web\s+)?([a-zA-Z0-9\-]+\.(?:com|org|net|io|in|edu|gov))(?:\s+(?:site|website|page|now|please))*\s*$", cleaned)
+            or re.search(r"^(youtube|google|github|gmail|linkedin|twitter|reddit|instagram|facebook|netflix|spotify|chatgpt|wikipedia|amazon|canva|pinterest|flipkart)\s+(?:ah\s+)?(?:open\s+pannu|podu|open)$", cleaned)
         )
     if web_match:
         site = web_match.group(1).strip()
@@ -2457,8 +2466,12 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
             or clean_cand in APP_COMMANDS
             or primary_low in ("whatsapp", "chrome", "notepad", "spotify", "vscode", "vs code", "calculator", "word", "excel", "edge", "brave")
         )
-        if is_known_desktop:
-            launched, msg = launch_desktop_app(primary_low, call_me=call_me)
+        is_known_web = primary_low in WEB_SITES
+        if is_known_desktop or is_known_web:
+            if is_known_web and not is_known_desktop:
+                msg = open_web(primary_low, call_me=call_me)
+            else:
+                launched, msg = launch_desktop_app(primary_low, call_me=call_me)
             type_sec = re.search(
                 r"^(?:type|write|enter|input|fill)(?:\s+(?:this|text|the\s+message))?[\s:]+(.+)$",
                 secondary_raw,

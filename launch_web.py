@@ -43,21 +43,23 @@ def launch():
     log_file_path = os.path.join(PROJECT_DIR, "web_server.log")
     log_file = open(log_file_path, "a", encoding="utf-8")
 
-    creation_flags = 0
+    kwargs = {
+        "cwd": PROJECT_DIR,
+        "stdout": log_file,
+        "stderr": log_file,
+        "stdin": subprocess.DEVNULL,
+        "close_fds": True,
+    }
     if os.name == "nt":
-        DETACHED_PROCESS = 0x00000008
+        CREATE_NO_WINDOW = 0x08000000
         CREATE_NEW_PROCESS_GROUP = 0x00000200
-        creation_flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        kwargs["creationflags"] = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 0  # SW_HIDE
+        kwargs["startupinfo"] = si
 
-    subprocess.Popen(
-        [python_exe, "main.py", "--web"],
-        cwd=PROJECT_DIR,
-        creationflags=creation_flags,
-        stdout=log_file,
-        stderr=log_file,
-        stdin=subprocess.DEVNULL,
-        close_fds=True,
-    )
+    subprocess.Popen([python_exe, "main.py", "--web"], **kwargs)
 
     # Wait until server is listening and ready (up to 15 seconds)
     for _ in range(30):

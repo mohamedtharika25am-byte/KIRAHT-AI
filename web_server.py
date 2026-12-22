@@ -1211,14 +1211,22 @@ def free_port(port: int = 8000) -> None:
             ["powershell", "-NoProfile", "-Command", f"(Get-NetTCPConnection -LocalPort {port} -ErrorAction SilentlyContinue).OwningProcess"],
             capture_output=True,
             text=True,
-            timeout=3
+            encoding="utf-8",
+            errors="replace",
+            creationflags=0x08000000 if os.name == "nt" else 0,
+            timeout=3,
         )
         pids = [p.strip() for p in res.stdout.split() if p.strip().isdigit()]
         current_pid = str(os.getpid())
         for pid in pids:
             if pid != current_pid and pid != "0":
                 print(f"[*] Reclaiming port {port} from stale process (PID {pid})...")
-                subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True, timeout=2)
+                subprocess.run(
+                    ["taskkill", "/F", "/PID", pid],
+                    capture_output=True,
+                    creationflags=0x08000000 if os.name == "nt" else 0,
+                    timeout=2,
+                )
                 time.sleep(0.5)
     except Exception:
         pass

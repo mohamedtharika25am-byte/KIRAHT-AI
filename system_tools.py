@@ -589,6 +589,9 @@ def run_terminal_command(command: str, call_me: str = "Sir", timeout: int = 30) 
             shell=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=0x08000000 if os.name == "nt" else 0,
             timeout=timeout,
         )
         stdout = res.stdout.strip()
@@ -625,6 +628,9 @@ def empty_recycle_bin(call_me: str = "Sir") -> str:
             ["powershell", "-NoProfile", "-Command", "try { Clear-RecycleBin -Force -ErrorAction Stop; Write-Host 'cleared' } catch { Write-Host 'already_empty' }"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=0x08000000 if os.name == "nt" else 0,
             timeout=8,
         )
         out = res.stdout.strip()
@@ -1897,7 +1903,15 @@ def set_screen_brightness(level: int, call_me: str = "Sir") -> str:
             "powershell", "-NoProfile", "-Command",
             f"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, {target})"
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+        res = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=0x08000000 if os.name == "nt" else 0,
+            timeout=5,
+        )
         if res.returncode == 0:
             return f"{call_me}, screen brightness set to {target}%."
         return f"{call_me}, unable to adjust screen brightness (Code {res.returncode})."
@@ -1911,7 +1925,15 @@ def adjust_screen_brightness(delta: int, call_me: str = "Sir") -> str:
     """
     try:
         cmd = ["powershell", "-NoProfile", "-Command", "(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness).CurrentBrightness"]
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=4)
+        res = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=0x08000000 if os.name == "nt" else 0,
+            timeout=4,
+        )
         current = 50
         if res.stdout.strip().isdigit():
             current = int(res.stdout.strip())
