@@ -3060,7 +3060,7 @@
           }
           document.querySelectorAll('.voice-wave-ring').forEach((ring, idx) => {
             const rScale = 1 + Math.min(rms * (2.0 + idx * 0.4), 0.35);
-            ring.style.transform = `translate(-50%, -50%) scale(${rScale.toFixed(3)})`;
+            ring.style.transform = `scale(${rScale.toFixed(3)})`;
             ring.style.opacity = String(Math.min(0.95, 0.25 + rms * 5.0));
           });
           if (epicenterPlasmaCore) {
@@ -3166,6 +3166,17 @@
       } catch (e) {}
       offlineAudioStream = null;
     }
+
+    if (reactorEpicenter) {
+      reactorEpicenter.style.transform = '';
+    }
+    if (epicenterPlasmaCore) {
+      epicenterPlasmaCore.style.boxShadow = '';
+    }
+    document.querySelectorAll('.voice-wave-ring').forEach(ring => {
+      ring.style.transform = '';
+      ring.style.opacity = '';
+    });
 
     if (!autoTranscribe || offlineAudioChunks.length === 0) {
       setVoicePipelineState('idle');
