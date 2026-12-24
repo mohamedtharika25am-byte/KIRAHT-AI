@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&family=Inter:wght@300;400;500;600&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/hud.css?v=6.0">
+  <link rel="stylesheet" href="/static/css/hud.css?v=6.1">
   <link rel="icon" type="image/png" href="/static/img/kiraht_ai_logo.png?v=4.0">
   <link rel="preload" as="image" href="/static/img/user_avatar.jpg">
   <style>
@@ -398,7 +398,11 @@
           <div class="telem-stats-section core-stats-section">
             <div class="telem-stat-row model-stat-row">
               <span class="stat-name">Model</span>
-              <span class="stat-value model-badge-tag" id="core-model-name">qwen2.5:3b</span>
+              <button type="button" class="ag-model-trigger" id="ag-model-trigger" title="Click to switch AI Engine & Model">
+                <span class="ag-engine-badge" id="ag-engine-badge">AUTO</span>
+                <span class="ag-model-label" id="core-model-name">gemini-3.1-flash-lite</span>
+                <span class="ag-chevron">▾</span>
+              </button>
             </div>
             <div class="telem-stat-row">
               <span class="stat-name">AI</span>
@@ -407,20 +411,6 @@
             <div class="telem-stat-row">
               <span class="stat-name">Ollama</span>
               <span class="stat-value text-green" id="core-ollama-status"><span class="telem-dot-mini green-pulse"></span> CHECKING</span>
-            </div>
-            <div class="telem-stat-row">
-              <span class="stat-name">Engine</span>
-              <select id="hud-engine-select" class="hud-core-select" title="Switch Active AI Engine">
-                <option value="auto">Auto (Hybrid)</option>
-                <option value="gemini">Gemini Cloud</option>
-                <option value="ollama">Local Ollama</option>
-              </select>
-            </div>
-            <div class="telem-stat-row">
-              <span class="stat-name">Pick Model</span>
-              <select id="hud-model-select" class="hud-core-select" title="Switch Active AI Model">
-                <option value="qwen2.5:3b">qwen2.5:3b</option>
-              </select>
             </div>
             <div class="telem-stat-row">
               <span class="stat-name">Memory</span>
@@ -687,6 +677,7 @@
             </button>
           </div>
           <div class="terminal-header-actions">
+            <button class="terminal-ctrl-btn" id="btn-export-chat" title="Export Chat as Markdown (.md)">💾</button>
             <button class="terminal-ctrl-btn" id="btn-clear-chat" title="Clear Conversation (Alt+C)">🗑️</button>
           </div>
         </div>
@@ -788,6 +779,9 @@
             <button class="chat-scroll-bottom-btn" id="btn-scroll-bottom" title="Scroll to bottom" style="display: none;">
               <span class="scroll-arrow">↓</span>
             </button>
+
+            <!-- Phase 2: Slash Command Palette -->
+            <div class="slash-cmd-palette" id="slash-cmd-palette" style="display: none;"></div>
 
             <!-- Docked Chat Input Bar (Inside Right Panel Bottom) -->
             <div class="chat-input-bar docked-terminal-input" id="chat-input-bar">
@@ -966,6 +960,19 @@
     </div>
   </div>
 
-  <script src="/static/js/hud.js?v=6.9"></script>
+  <!-- Antigravity-Style Model & Engine Popover (US-011) -->
+  <div class="ag-model-popover" id="ag-model-popover" style="display: none;">
+    <div class="ag-popover-header">
+      <span class="ag-popover-title">NEURAL ENGINE &amp; MODEL</span>
+      <div class="ag-engine-tabs" id="ag-engine-tabs">
+        <button type="button" class="ag-eng-tab active" data-engine="auto">⚡ Auto</button>
+        <button type="button" class="ag-eng-tab" data-engine="gemini">☁️ Cloud</button>
+        <button type="button" class="ag-eng-tab" data-engine="ollama">🖥️ Local</button>
+      </div>
+    </div>
+    <div class="ag-model-list" id="ag-model-list"></div>
+  </div>
+
+  <script src="/static/js/hud.js?v=7.0"></script>
 </body>
 </html>

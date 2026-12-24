@@ -106,8 +106,13 @@
   const coreToolsStatus = document.getElementById('core-tools-status');
   const coreSearchStatus = document.getElementById('core-search-status');
   const coreModelName = document.getElementById('core-model-name');
-  const hudEngineSelect = document.getElementById('hud-engine-select');
-  const hudModelSelect = document.getElementById('hud-model-select');
+  const agModelTrigger = document.getElementById('ag-model-trigger');
+  const agEngineBadge = document.getElementById('ag-engine-badge');
+  const agModelPopover = document.getElementById('ag-model-popover');
+  const agEngineTabs = document.getElementById('ag-engine-tabs');
+  const agModelList = document.getElementById('ag-model-list');
+  const slashCmdPalette = document.getElementById('slash-cmd-palette');
+  const btnExportChat = document.getElementById('btn-export-chat');
   let latestModelsCache = null;
 
   const netSsid = document.getElementById('net-ssid');
@@ -417,46 +422,24 @@
       coreModelName.textContent = data.ai.model || 'qwen2.5:3b';
     }
 
-    // AI Engine Header & Dynamic Switcher Sync
+    // AI Engine Header & Dynamic Antigravity Switcher Sync
     if (data.ai && headerEngineText) {
       const enginePart = data.ai.engine ? data.ai.engine.split(' ')[0].toUpperCase() : 'GEMINI';
       headerEngineText.textContent = `AI: ${enginePart}`;
     }
-    if (data.ai && hudEngineSelect && document.activeElement !== hudEngineSelect && data.ai.engine_pref) {
-      if (hudEngineSelect.value !== data.ai.engine_pref) {
-        hudEngineSelect.value = data.ai.engine_pref;
-        const fallbackModels = {
-          engine: data.ai.engine_pref,
-          ollama_models: (latestModelsCache && latestModelsCache.ollama_models) || [data.core && data.core.model && !data.core.model.startsWith('gemini') ? data.core.model : 'qwen2.5:3b'],
-          gemini_models: (latestModelsCache && latestModelsCache.gemini_models) || ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3-flash-preview'],
-          ollama_model: (latestModelsCache && latestModelsCache.ollama_model) || 'qwen2.5:3b',
-          gemini_model: (latestModelsCache && latestModelsCache.gemini_model) || 'gemini-3.1-flash-lite'
-        };
-        populateModelOptions(fallbackModels);
-      }
-    }
-    if (data.ai && hudModelSelect && document.activeElement !== hudModelSelect && data.ai.model) {
-      const engPref = (hudEngineSelect && hudEngineSelect.value) || data.ai.engine_pref || 'auto';
-      const firstOptVal = hudModelSelect.options.length > 0 ? hudModelSelect.options[0].value : '';
-      const needsOllamaRebuild = engPref === 'ollama' && firstOptVal.startsWith('gemini');
-      if (needsOllamaRebuild) {
-        populateModelOptions({
-          engine: 'ollama',
-          ollama_models: (latestModelsCache && latestModelsCache.ollama_models) || [data.ai.model.startsWith('gemini') ? 'qwen2.5:3b' : data.ai.model],
-          ollama_model: data.ai.model.startsWith('gemini') ? 'qwen2.5:3b' : data.ai.model
-        });
-      }
-      const hasOpt = Array.from(hudModelSelect.options).some(o => o.value === data.ai.model);
-      if (hasOpt && hudModelSelect.value !== data.ai.model) {
-        hudModelSelect.value = data.ai.model;
-      }
+    if (data.ai) {
+      syncAntigravitySwitcherUI({
+        engine: data.ai.engine_pref || 'auto',
+        active_model: (data.core && data.core.model) || data.ai.model || 'qwen2.5:3b',
+        ollama_model: data.ai.ollama_model,
+        gemini_model: data.ai.gemini_model,
+        ollama_models: (latestModelsCache && latestModelsCache.ollama_models) || (data.ai.ollama_model ? [data.ai.ollama_model] : ['qwen2.5:3b']),
+        gemini_models: (latestModelsCache && latestModelsCache.gemini_models) || ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3-flash-preview']
+      });
     }
     const welcomeActiveModel = document.getElementById('welcome-active-model');
     if (welcomeActiveModel && data.ai && data.ai.model) {
-      const engPref = data.ai.engine_pref || 'auto';
-      welcomeActiveModel.textContent = engPref === 'ollama'
-        ? data.ai.model
-        : (engPref === 'gemini' ? data.ai.model : `${(data.core && data.core.model) || data.ai.model}`);
+      welcomeActiveModel.textContent = (data.core && data.core.model) || data.ai.model;
     }
 
     // Security Mode Pill
@@ -807,6 +790,22 @@
     time.textContent = timestamp || getCurrentTime();
 
     header.appendChild(headerLeft);
+    if (!isUser && content) {
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'btn-msg-copy';
+      copyBtn.title = 'Copy reply';
+      copyBtn.textContent = '📋';
+      copyBtn.addEventListener('click', function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(content).then(() => {
+            copyBtn.textContent = '✓';
+            setTimeout(() => { copyBtn.textContent = '📋'; }, 1200);
+          }).catch(() => {});
+        }
+      });
+      header.appendChild(copyBtn);
+    }
     header.appendChild(time);
 
     const contentEl = document.createElement('div');
@@ -1838,6 +1837,10 @@
 
     const text = chatInput.value.trim();
     if (!text) return;
+    if (slashCmdPalette) {
+      slashCmdPalette.style.display = 'none';
+      slashCmdPalette.innerHTML = '';
+    }
     dismissWelcomeHero();
     replyFaahPlayedForTurn = false;
 
@@ -1847,7 +1850,7 @@
     lastOptimisticUserMessage = text;
 
     chatInput.value = '';
-    chatInput.style.height = '44px';
+    chatInput.style.height = '40px';
     chatInput.focus();
 
     // User explicitly entered a message: reset scroll lock and force scroll down to the new message
@@ -1883,7 +1886,96 @@
   if (btnSend) btnSend.addEventListener('click', sendMessage);
 
   if (chatInput) {
+    const SLASH_COMMANDS = [
+      { cmd: '/notes', desc: 'Open Pinterest-style Pinboard Notes', run: 'open_notes' },
+      { cmd: '/status', desc: 'Run full workstation hardware diagnostics', run: 'send' },
+      { cmd: '/engine auto', desc: 'Switch AI engine to Hybrid Auto', run: 'send' },
+      { cmd: '/engine gemini', desc: 'Switch AI engine to Gemini Cloud', run: 'send' },
+      { cmd: '/engine ollama', desc: 'Switch AI engine to Local Ollama', run: 'send' },
+      { cmd: '/weather ', desc: 'Check live weather for a city', run: 'fill' },
+      { cmd: '/qr ', desc: 'Generate a branded KIRAHT QR code', run: 'fill' },
+      { cmd: '/clear', desc: 'Clear chat viewport cleanly', run: 'clear' }
+    ];
+    let slashMatches = [];
+    let slashActiveIdx = 0;
+
+    function hideSlashPalette() {
+      if (slashCmdPalette) {
+        slashCmdPalette.style.display = 'none';
+        slashCmdPalette.innerHTML = '';
+      }
+      slashMatches = [];
+    }
+
+    function applySlashCommand(item) {
+      if (!item) return;
+      hideSlashPalette();
+      if (item.run === 'open_notes') {
+        chatInput.value = '';
+        openNotesModal();
+      } else if (item.run === 'clear') {
+        chatInput.value = '';
+        handleChatCleared();
+      } else if (item.run === 'fill') {
+        chatInput.value = item.cmd;
+        chatInput.focus();
+      } else {
+        chatInput.value = item.cmd;
+        sendMessage();
+      }
+    }
+
+    function renderSlashPalette(val) {
+      if (!slashCmdPalette) return;
+      const trimmed = (val || '').trimStart();
+      if (!trimmed.startsWith('/') || trimmed.includes('\n')) {
+        hideSlashPalette();
+        return;
+      }
+      const q = trimmed.toLowerCase();
+      slashMatches = SLASH_COMMANDS.filter(c => c.cmd.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q));
+      if (!slashMatches.length) {
+        hideSlashPalette();
+        return;
+      }
+      slashActiveIdx = Math.min(slashActiveIdx, slashMatches.length - 1);
+      slashCmdPalette.innerHTML = '';
+      slashMatches.forEach((item, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `slash-cmd-item${idx === slashActiveIdx ? ' active' : ''}`;
+        btn.innerHTML = `<span class="slash-cmd-name">${escapeHtml(item.cmd)}</span><span class="slash-cmd-desc">${escapeHtml(item.desc)}</span>`;
+        btn.addEventListener('click', () => applySlashCommand(item));
+        slashCmdPalette.appendChild(btn);
+      });
+      slashCmdPalette.style.display = 'block';
+    }
+
     chatInput.addEventListener('keydown', function (e) {
+      if (slashCmdPalette && slashCmdPalette.style.display !== 'none' && slashMatches.length) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          slashActiveIdx = (slashActiveIdx + 1) % slashMatches.length;
+          renderSlashPalette(chatInput.value);
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          slashActiveIdx = (slashActiveIdx - 1 + slashMatches.length) % slashMatches.length;
+          renderSlashPalette(chatInput.value);
+          return;
+        }
+        if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+          e.preventDefault();
+          applySlashCommand(slashMatches[slashActiveIdx]);
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          hideSlashPalette();
+          return;
+        }
+      }
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         sendMessage();
@@ -1894,16 +1986,45 @@
     });
 
     // Auto-expand textarea without jumping messages
-    let prevInputHeight = 44;
+    let prevInputHeight = 40;
     chatInput.addEventListener('input', function () {
-      this.style.height = '44px';
-      const newHeight = Math.max(44, Math.min(this.scrollHeight, 120));
+      this.style.height = '40px';
+      const newHeight = Math.max(40, Math.min(this.scrollHeight, 120));
       this.style.height = newHeight + 'px';
       const heightDelta = newHeight - prevInputHeight;
       prevInputHeight = newHeight;
       if (chatViewport && isUserScrolledUp && heightDelta !== 0) {
         chatViewport.scrollTop += heightDelta;
       }
+      renderSlashPalette(this.value);
+    });
+  }
+
+  if (btnExportChat) {
+    btnExportChat.addEventListener('click', function () {
+      if (!chatViewport) return;
+      const cards = chatViewport.querySelectorAll('.message-card');
+      if (!cards.length) {
+        showVoiceToast('💬 No chat messages to export yet.', 'info');
+        return;
+      }
+      const lines = ['# KIRAHT AI Tactical Chat Export', ''];
+      cards.forEach(c => {
+        const sender = c.querySelector('.sender-name')?.textContent || 'Message';
+        const ts = c.querySelector('.message-timestamp')?.textContent || '';
+        const text = c.querySelector('.message-content')?.innerText?.trim() || '';
+        if (text) lines.push(`### ${sender} (${ts})\n${text}\n`);
+      });
+      const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `kiraht_chat_${new Date().toISOString().slice(0, 10)}.md`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      logActivity('System', 'Chat Exported', `${cards.length} messages saved as Markdown`);
     });
   }
 
@@ -6025,38 +6146,73 @@
     });
   }
 
-  function populateModelOptions(modelsData) {
+  function getModelMetaTag(modelName) {
+    const low = (modelName || '').toLowerCase();
+    if (low.includes('flash-lite') && low.includes('3.1')) return { provider: 'cloud', sub: 'Fastest Cloud Reasoning' };
+    if (low.includes('flash-lite') && low.includes('3.5')) return { provider: 'cloud', sub: 'Next-Gen Flash Lite' };
+    if (low.includes('flash-preview') || low.includes('pro')) return { provider: 'cloud', sub: 'High-Capability Cloud' };
+    if (low.startsWith('gemini')) return { provider: 'cloud', sub: 'Google Gemini Cloud' };
+    return { provider: 'local', sub: 'Local Offline Privacy (Ollama)' };
+  }
+
+  function syncAntigravitySwitcherUI(modelsData) {
     if (!modelsData) return;
-    if (hudEngineSelect && modelsData.engine) {
-      hudEngineSelect.value = modelsData.engine;
+    const eng = modelsData.engine || 'auto';
+    const active = modelsData.active_model
+      || (eng === 'ollama' ? (modelsData.ollama_model || 'qwen2.5:3b') : (modelsData.gemini_model || 'gemini-3.1-flash-lite'));
+
+    if (coreModelName) {
+      coreModelName.textContent = active;
+      if (agModelTrigger) agModelTrigger.title = `Engine: ${eng.toUpperCase()} • Model: ${active} (Click to switch)`;
     }
-    if (hudModelSelect) {
-      const eng = (hudEngineSelect && hudEngineSelect.value) || modelsData.engine || 'auto';
+    if (agEngineBadge) {
+      agEngineBadge.textContent = eng === 'ollama' ? 'LOCAL' : (eng === 'gemini' ? 'CLOUD' : 'AUTO');
+      agEngineBadge.className = `ag-engine-badge mode-${eng}`;
+    }
+    if (agEngineTabs) {
+      agEngineTabs.querySelectorAll('.ag-eng-tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.engine === eng);
+      });
+    }
+    if (agModelList) {
       const cleanOllama = (modelsData.ollama_models || []).filter(m => m && !m.toLowerCase().startsWith('gemini'));
       const ollamaList = cleanOllama.length ? cleanOllama : ['qwen2.5:3b'];
       const geminiList = (modelsData.gemini_models && modelsData.gemini_models.length)
         ? modelsData.gemini_models
         : ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3-flash-preview'];
 
-      const list = eng === 'ollama'
+      const items = eng === 'ollama'
         ? ollamaList
         : eng === 'gemini'
           ? geminiList
           : [...new Set([...geminiList, ...ollamaList])];
 
-      hudModelSelect.innerHTML = '';
-      list.forEach(m => {
-        const opt = document.createElement('option');
-        opt.value = m;
-        opt.textContent = m;
-        hudModelSelect.appendChild(opt);
+      agModelList.innerHTML = '';
+      items.forEach(m => {
+        const meta = getModelMetaTag(m);
+        const isSelected = m === active;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `ag-model-item${isSelected ? ' selected' : ''}`;
+        btn.innerHTML = `
+          <div class="ag-model-item-main">
+            <span class="ag-model-item-name">${escapeHtml(m)}</span>
+            <span class="ag-model-item-sub">${meta.sub}</span>
+          </div>
+          <div class="ag-model-item-right">
+            <span class="ag-provider-tag ${meta.provider}">${meta.provider === 'cloud' ? 'CLOUD' : 'LOCAL'}</span>
+            ${isSelected ? '<span class="ag-check-mark">✓</span>' : ''}
+          </div>
+        `;
+        btn.addEventListener('click', () => {
+          const isGemini = m.toLowerCase().startsWith('gemini');
+          const nextEng = isGemini ? (eng === 'ollama' ? 'gemini' : eng) : 'ollama';
+          applyEngineSelection(nextEng, m);
+          if (agModelPopover) agModelPopover.style.display = 'none';
+          if (agModelTrigger) agModelTrigger.classList.remove('open');
+        });
+        agModelList.appendChild(btn);
       });
-      let active = eng === 'ollama' ? (modelsData.ollama_model || list[0]) : (modelsData.gemini_model || list[0]);
-      if (eng === 'ollama' && (!active || active.toLowerCase().startsWith('gemini'))) {
-        active = list[0];
-      }
-      if (active) hudModelSelect.value = active;
-      if (coreModelName && active) coreModelName.textContent = active;
     }
   }
 
@@ -6066,7 +6222,7 @@
       if (!resp.ok) return;
       const data = await resp.json();
       latestModelsCache = data;
-      populateModelOptions(data);
+      syncAntigravitySwitcherUI(data);
     } catch (e) {}
   }
 
@@ -6080,10 +6236,7 @@
       const res = await resp.json();
       if (res && res.data) {
         latestModelsCache = res.data;
-        populateModelOptions(res.data);
-        if (coreModelName && res.data.active_model) {
-          coreModelName.textContent = res.data.active_model;
-        }
+        syncAntigravitySwitcherUI(res.data);
         if (headerEngineText) {
           const dispEng = res.data.engine === 'ollama' ? 'LOCAL OLLAMA' : (res.data.engine === 'gemini' ? 'GEMINI CLOUD' : 'HYBRID');
           headerEngineText.textContent = `AI: ${dispEng}`;
@@ -6093,35 +6246,51 @@
     } catch (e) {}
   }
 
-  if (hudEngineSelect) {
-    hudEngineSelect.addEventListener('change', function () {
-      const eng = hudEngineSelect.value;
-      const cache = latestModelsCache || {
-        ollama_models: ['qwen2.5:3b'],
-        gemini_models: ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3-flash-preview'],
-        ollama_model: 'qwen2.5:3b',
-        gemini_model: 'gemini-3.1-flash-lite'
-      };
-      populateModelOptions({ ...cache, engine: eng });
-      let chosenModel = hudModelSelect ? hudModelSelect.value : '';
-      if (eng === 'ollama' && chosenModel.toLowerCase().startsWith('gemini')) {
-        chosenModel = (cache.ollama_model && !cache.ollama_model.toLowerCase().startsWith('gemini'))
-          ? cache.ollama_model
-          : 'qwen2.5:3b';
-      } else if (eng === 'gemini' && chosenModel && !chosenModel.toLowerCase().startsWith('gemini')) {
-        chosenModel = cache.gemini_model || 'gemini-3.1-flash-lite';
+  if (agModelTrigger && agModelPopover) {
+    agModelTrigger.addEventListener('click', function (e) {
+      e.stopPropagation();
+      const willOpen = agModelPopover.style.display === 'none';
+      if (willOpen) {
+        const rect = agModelTrigger.getBoundingClientRect();
+        agModelPopover.style.display = 'block';
+        agModelTrigger.classList.add('open');
+        const leftPos = Math.min(window.innerWidth - 295, Math.max(10, rect.left));
+        const topPos = Math.min(window.innerHeight - 310, Math.max(12, rect.bottom + 6));
+        agModelPopover.style.left = `${leftPos}px`;
+        agModelPopover.style.top = `${topPos}px`;
+        refreshAvailableModels();
+      } else {
+        agModelPopover.style.display = 'none';
+        agModelTrigger.classList.remove('open');
       }
-      applyEngineSelection(eng, chosenModel);
     });
-  }
-  if (hudModelSelect) {
-    hudModelSelect.addEventListener('change', function () {
-      const mdl = hudModelSelect.value;
-      const eng = mdl.startsWith('gemini')
-        ? ((hudEngineSelect && hudEngineSelect.value === 'ollama') ? 'auto' : (hudEngineSelect ? hudEngineSelect.value : 'auto'))
-        : 'ollama';
-      if (hudEngineSelect && !mdl.startsWith('gemini')) hudEngineSelect.value = 'ollama';
-      applyEngineSelection(eng, mdl);
+    if (agEngineTabs) {
+      agEngineTabs.querySelectorAll('.ag-eng-tab').forEach(tab => {
+        tab.addEventListener('click', function () {
+          const eng = this.dataset.engine || 'auto';
+          const cache = latestModelsCache || {
+            ollama_models: ['qwen2.5:3b'],
+            gemini_models: ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3-flash-preview'],
+            ollama_model: 'qwen2.5:3b',
+            gemini_model: 'gemini-3.1-flash-lite'
+          };
+          const chosen = eng === 'ollama' ? (cache.ollama_model || 'qwen2.5:3b') : (cache.gemini_model || 'gemini-3.1-flash-lite');
+          syncAntigravitySwitcherUI({ ...cache, engine: eng, active_model: chosen });
+          applyEngineSelection(eng, chosen);
+        });
+      });
+    }
+    document.addEventListener('click', function (e) {
+      if (agModelPopover.style.display !== 'none' && !agModelPopover.contains(e.target) && !agModelTrigger.contains(e.target)) {
+        agModelPopover.style.display = 'none';
+        agModelTrigger.classList.remove('open');
+      }
+    });
+    window.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && agModelPopover.style.display !== 'none') {
+        agModelPopover.style.display = 'none';
+        agModelTrigger.classList.remove('open');
+      }
     });
   }
 

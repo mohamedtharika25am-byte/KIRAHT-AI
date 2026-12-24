@@ -589,7 +589,7 @@ def get_system_telemetry() -> Dict[str, Any]:
     if ollama_model.lower().startswith("gemini"):
         ollama_model = "qwen2.5:3b"
     engine_env = os.getenv("KIRAHT_ENGINE", "auto").strip().lower()
-    if engine_env == "gemini" and gemini_ready and online:
+    if engine_env == "gemini":
         ai_engine = f"Gemini Cloud ({gemini_model})"
         ai_provider = "Google Gemini"
     elif engine_env == "ollama":

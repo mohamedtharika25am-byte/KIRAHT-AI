@@ -15,9 +15,17 @@
 
 ---
 
-## Active / Pending Stories
-- [ ] **US-006**: Comprehensive Unit Test Suite for Tools & Telemetry
-- [ ] **US-007**: Persistent Notes & Scratchpad Tool Integration
-- [ ] **US-008**: Audio-Reactive Arc Reactor Visualizer in HUD Voice Mode
-- [ ] **US-009**: Dynamic Ollama Model Auto-Detection & Switching
-- [ ] **US-010**: System Resource Threshold Alerts & Diagnostic Watcher
+## Active / Pending Stories (Phase 1 Completed + Phase 2 Started)
+- [x] **US-006**: Comprehensive Unit Test Suite for Tools & Telemetry (`8b054ad`)
+- [x] **US-007**: Persistent Notes & Scratchpad Tool Integration (`8b054ad`)
+- [x] **US-008**: Audio-Reactive Arc Reactor Visualizer in HUD Voice Mode (`4ea7e7a`)
+- [x] **US-009**: Dynamic Ollama Model Auto-Detection & Switching (`018b2ae`)
+- [x] **US-010**: System Resource Threshold Alerts & Diagnostic Watcher (`018b2ae`)
+
+---
+
+## Phase 2 Stories (Next-Gen HUD, Multimodal & Floating Command)
+- [x] **US-011**: Antigravity-Style Unified Model & Engine Selector Popover in KIRAHT CORE
+- [x] **US-012**: Slash Command Palette (`/`), One-Click Response Copy & Chat Markdown Export
+- [ ] **US-013**: Floating Skydive-Style Desktop Mini-Orb (`floating_orb.py` — Planned, pending user go-ahead)
+- [ ] **US-014**: Multimodal Screenshot / Clipboard Image Drop in Chat
