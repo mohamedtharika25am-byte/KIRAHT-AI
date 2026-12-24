@@ -6,6 +6,7 @@ Dedicated Instant 1-Key Shortcuts (0 Modifiers - Conflict-Free & Instant):
   - F9  : Bring KIRAHT Web HUD to front / Focus Web HUD
   - F10 : Global System Diagnostic Trigger (Toast + Chime)
   - F8  : Global Instant Screen Capture (Toast + Chime)
+  - Alt + Space : Toggle Floating Skydive-Style KIRAHT Mini-Orb
 
 Dual-Mode Multi-Key Shortcuts (Supported Simultaneously):
   - Win + Shift + K / Ctrl + Alt + K / Ctrl + Shift + K : Bring KIRAHT Web HUD to front
@@ -32,6 +33,7 @@ MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
 MOD_SHIFT = 0x0004
 MOD_WIN = 0x0008
+MOD_NOREPEAT = 0x4000
 
 WM_HOTKEY = 0x0312
 WM_QUIT = 0x0012
@@ -43,6 +45,7 @@ VK_F10 = 0x79
 VK_K = 0x4B
 VK_S = 0x53
 VK_D = 0x44
+VK_SPACE = 0x20
 VK_CONTROL = 0x11
 VK_MENU = 0x12       # Alt
 VK_SHIFT = 0x10
@@ -64,6 +67,8 @@ HK_DIAG_F10 = 300
 HK_DIAG_WS = 301      # Win + Shift + D
 HK_DIAG_CA = 302      # Ctrl + Alt + D
 HK_DIAG_CS = 303      # Ctrl + Shift + D
+
+HK_ORB_ALT_SPACE = 400  # Alt + Space (Floating Orb)
 
 _hotkey_thread = None
 _poller_thread = None
@@ -248,6 +253,24 @@ def _trigger_global_diag():
         print(f"[!] Global diag error: {e}")
 
 
+def _trigger_orb_toggle():
+    """Toggles or launches the Floating Skydive-Style KIRAHT Orb via Alt+Space."""
+    global _last_trigger_time
+    with _trigger_lock:
+        now = time.time()
+        if now - _last_trigger_time < 0.45:
+            return
+        _last_trigger_time = now
+
+    _attach_thread_to_input_desktop()
+    try:
+        from floating_orb import send_orb_ipc_command, launch_orb_process
+        if not send_orb_ipc_command("TOGGLE"):
+            launch_orb_process(expanded=True)
+    except Exception as e:
+        print(f"[!] Floating Orb Alt+Space trigger error: {e}")
+
+
 def _is_down(vk):
     if not _user32:
         return False
@@ -271,8 +294,12 @@ def _poller_worker(stop_evt: threading.Event):
             k = _is_down(VK_K)
             d = _is_down(VK_D)
             s = _is_down(VK_S)
+            space = _is_down(VK_SPACE)
 
-            if f9 or (win and shift and k) or (ctrl and alt and k) or (ctrl and shift and k):
+            if alt and space and not ctrl and not shift and not win:
+                threading.Thread(target=_trigger_orb_toggle, daemon=True).start()
+                time.sleep(0.45)
+            elif f9 or (win and shift and k) or (ctrl and alt and k) or (ctrl and shift and k):
                 threading.Thread(target=_bring_hud_to_front, daemon=True).start()
                 time.sleep(0.4)
             elif f10 or (win and shift and d) or (ctrl and alt and d) or (ctrl and shift and d):
@@ -312,6 +339,8 @@ def _hotkey_worker(ready_evt: threading.Event):
         (HK_SCREEN_CA, MOD_CONTROL | MOD_ALT, VK_S, "Ctrl+Alt+S (Screenshot)"),
         (HK_SCREEN_CS, MOD_CONTROL | MOD_SHIFT, VK_S, "Ctrl+Shift+S (Screenshot)"),
         (HK_SCREEN_WA, MOD_WIN | MOD_ALT, VK_S, "Win+Alt+S (Screenshot)"),
+
+        (HK_ORB_ALT_SPACE, MOD_ALT | MOD_NOREPEAT, VK_SPACE, "Alt+Space (Floating Orb)"),
     ]
 
     active_ids = []
@@ -334,6 +363,8 @@ def _hotkey_worker(ready_evt: threading.Event):
                     threading.Thread(target=_trigger_global_screenshot, daemon=True).start()
                 elif hk_id in (HK_DIAG_F10, HK_DIAG_WS, HK_DIAG_CA, HK_DIAG_CS):
                     threading.Thread(target=_trigger_global_diag, daemon=True).start()
+                elif hk_id == HK_ORB_ALT_SPACE:
+                    threading.Thread(target=_trigger_orb_toggle, daemon=True).start()
 
             _user32.TranslateMessage(ctypes.byref(msg))
             _user32.DispatchMessageW(ctypes.byref(msg))

@@ -2103,8 +2103,22 @@ def main() -> None:
     Supports:
       python main.py         -> Interactive Terminal Interface (default)
       python main.py --web   -> Futuristic Web HUD (http://127.0.0.1:8000)
+      python main.py --orb   -> Floating Skydive-Style Desktop Mini-Orb (Alt+Space)
     """
+    if "--orb" in sys.argv and "--web" not in sys.argv and "-w" not in sys.argv:
+        from floating_orb import FloatingOrbApp, send_orb_ipc_command
+        if send_orb_ipc_command("SHOW"):
+            return
+        FloatingOrbApp(start_expanded=False).run()
+        return
+
     if "--web" in sys.argv or "-w" in sys.argv:
+        if "--orb" in sys.argv:
+            try:
+                from floating_orb import launch_orb_process
+                launch_orb_process(expanded=False)
+            except Exception as orb_err:
+                print(f"[!] Floating Orb startup notice: {orb_err}")
         from web_server import run_server
         run_server()
         return

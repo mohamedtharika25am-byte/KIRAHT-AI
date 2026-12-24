@@ -280,6 +280,34 @@ async def post_engine_api(request: Request):
         return {"status": "error", "message": str(e)}
 
 
+@app.post("/api/orb/ask")
+async def post_orb_ask(request: Request):
+    """Lightweight prompt endpoint for the Floating Skydive-Style Desktop Mini-Orb."""
+    try:
+        body = await request.json()
+        prompt = str(body.get("message") or body.get("prompt") or "").strip()
+        if not prompt:
+            return {"status": "error", "message": "Empty prompt"}
+        final_text = ""
+        meta: Dict[str, Any] = {}
+        async for ev in process_user_message_stream(prompt):
+            ev_type = ev.get("type")
+            if ev_type == "chunk":
+                final_text += str(ev.get("text") or "")
+            elif ev_type == "done":
+                if ev.get("full_text"):
+                    final_text = str(ev["full_text"])
+                meta = ev.get("meta") or meta
+        return {
+            "status": "success",
+            "reply": final_text.strip(),
+            "meta": meta,
+            "telemetry": list_available_models(),
+        }
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
 @app.post("/api/quick-action")
 async def handle_quick_action(req: QuickActionRequest):
     """Executes predefined dashboard quick actions."""

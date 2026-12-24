@@ -91,6 +91,36 @@ class TestPhase1Features(unittest.TestCase):
             alert2 = guardian.evaluate_reading(97.0, 50.0, now_ts=1700.0)
             self.assertIsNotNone(alert2)
 
+    def test_floating_orb_helpers_and_api_endpoint(self):
+        import floating_orb
+        import global_hotkeys
+
+        # Clamping and popup placement keep orb & bar within screen bounds
+        x, y = floating_orb.clamp_orb_position(2500, -30, 1920, 1080, 72)
+        self.assertEqual((x, y), (1848, 0))
+        px, py = floating_orb.compute_popup_position(1848, 900, 72, 440, 140, 1920, 1080)
+        self.assertGreaterEqual(px, 10)
+        self.assertLessEqual(px + 440, 1920)
+        self.assertLessEqual(py + 140, 1080)
+
+        # Global Alt+Space hotkey registration constants exist
+        self.assertEqual(global_hotkeys.VK_SPACE, 0x20)
+        self.assertTrue(hasattr(global_hotkeys, "HK_ORB_ALT_SPACE"))
+
+        # /api/orb/ask integrates cleanly with core stream
+        client = TestClient(web_server.app)
+
+        async def _fake_stream(_prompt):
+            yield {"type": "chunk", "text": "Orb operational, Sir."}
+            yield {"type": "done", "full_text": "Orb operational, Sir.", "meta": {"engine": "test"}}
+
+        with patch.object(web_server, "process_user_message_stream", _fake_stream):
+            resp = client.post("/api/orb/ask", json={"message": "status"})
+            self.assertEqual(resp.status_code, 200)
+            data = resp.json()
+            self.assertEqual(data["status"], "success")
+            self.assertEqual(data["reply"], "Orb operational, Sir.")
+
 
 if __name__ == "__main__":
     unittest.main()

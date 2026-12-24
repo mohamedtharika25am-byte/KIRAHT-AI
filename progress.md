@@ -27,5 +27,5 @@
 ## Phase 2 Stories (Next-Gen HUD, Multimodal & Floating Command)
 - [x] **US-011**: Antigravity-Style Unified Model & Engine Selector Popover in KIRAHT CORE
 - [x] **US-012**: Slash Command Palette (`/`), One-Click Response Copy & Chat Markdown Export
-- [ ] **US-013**: Floating Skydive-Style Desktop Mini-Orb (`floating_orb.py` — Planned, pending user go-ahead)
+- [x] **US-013**: Floating Skydive-Style Desktop Mini-Orb (`floating_orb.py` + global `Alt+Space` hotkey + `--orb` flag)
 - [ ] **US-014**: Multimodal Screenshot / Clipboard Image Drop in Chat
