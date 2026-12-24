@@ -42,7 +42,7 @@
       "days": [
         "daily"
       ],
-      "last_triggered": ""
+      "last_triggered": "2026-12-23"
     }
   ],
   "settings": {
@@ -54,7 +54,7 @@
     "country": "India"
   },
   "alarms": [],
-  "last_triggered_id": "",
+  "last_triggered_id": "rem_hydrate",
   "memorable_dates": [
     {
       "id": "mem_1796636848509",

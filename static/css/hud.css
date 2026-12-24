@@ -1538,19 +1538,47 @@ body.cyber-hud {
 }
 
 .notes-modal-card {
-  max-width: 520px !important;
+  max-width: 720px !important;
+  width: 92vw;
+}
+
+.notes-pin-count {
+  margin-left: 8px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #00f3ff;
+  background: rgba(0, 243, 255, 0.12);
+  border: 1px solid rgba(0, 243, 255, 0.35);
+  border-radius: 999px;
+  padding: 2px 8px;
+  letter-spacing: 0.6px;
 }
 
 .notes-modal-form {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  margin-bottom: 10px;
+  gap: 8px;
+  margin-bottom: 12px;
+  background: rgba(5, 16, 36, 0.72);
+  border: 1px solid rgba(0, 243, 255, 0.22);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.notes-form-top-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.notes-form-top-row .rem-input-text {
+  flex: 1;
 }
 
 .notes-textarea {
   resize: vertical;
-  min-height: 52px;
+  min-height: 46px;
 }
 
 .notes-form-actions {
@@ -1559,47 +1587,112 @@ body.cyber-hud {
   align-items: center;
 }
 
+/* Pinterest-Style Masonry Pinboard */
 .notes-list-wrap {
-  max-height: 290px;
+  max-height: 360px;
   overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  column-count: 2;
+  column-gap: 12px;
+  padding: 2px 4px 4px 2px;
+}
+
+@media (max-width: 620px) {
+  .notes-list-wrap {
+    column-count: 1;
+  }
+}
+
+.notes-empty-state {
+  column-span: all;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  text-align: center;
+  padding: 24px 12px;
+  border: 1px dashed rgba(0, 243, 255, 0.22);
+  border-radius: 12px;
+  background: rgba(4, 14, 30, 0.5);
 }
 
 .note-card-item {
-  background: rgba(3, 16, 36, 0.88);
-  border: 1px solid rgba(0, 243, 255, 0.25);
-  border-radius: 8px;
-  padding: 8px 10px;
-  font-family: var(--font-mono);
+  break-inside: avoid;
+  display: inline-block;
+  width: 100%;
+  margin-bottom: 12px;
+  background: linear-gradient(155deg, rgba(8, 24, 52, 0.94) 0%, rgba(4, 12, 28, 0.96) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-top: 3.5px solid var(--pin-accent, #00f3ff);
+  border-radius: 14px;
+  padding: 12px 13px;
+  font-family: var(--font-sans);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.38);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+  box-sizing: border-box;
 }
+
+.note-card-item:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 24px rgba(0, 0, 0, 0.5), 0 0 14px rgba(0, 243, 255, 0.18);
+  border-color: rgba(0, 243, 255, 0.38);
+}
+
+.note-card-item.pin-cyan { --pin-accent: #00f3ff; }
+.note-card-item.pin-purple { --pin-accent: #c084fc; }
+.note-card-item.pin-amber { --pin-accent: #fbbf24; }
+.note-card-item.pin-emerald { --pin-accent: #34d399; }
+.note-card-item.pin-pink { --pin-accent: #fb7185; }
 
 .note-card-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 3px;
+  margin-bottom: 8px;
 }
 
 .note-card-title {
-  color: #00f3ff;
-  font-size: 11.5px;
+  color: var(--pin-accent, #00f3ff);
+  font-family: var(--font-header);
+  font-size: 12px;
   font-weight: 800;
+  letter-spacing: 0.4px;
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.note-card-content {
+  color: #e6f2ff;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin-bottom: 10px;
+}
+
+.note-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.note-pin-badge {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--pin-accent, #00f3ff);
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 999px;
+  padding: 2px 7px;
 }
 
 .note-card-time {
   color: var(--text-muted);
+  font-family: var(--font-mono);
   font-size: 9.5px;
   margin-left: auto;
-}
-
-.note-card-content {
-  color: var(--text-primary);
-  font-size: 11px;
-  line-height: 1.4;
-  white-space: pre-wrap;
 }
 
 .guardian-alert-card {
@@ -2251,7 +2344,7 @@ body.war-room-active .stage-fullscreen-fab:hover {
 /* Floating Scroll-To-Bottom Button (ChatGPT / Claude Style ↓ Centered) */
 .chat-scroll-bottom-btn {
   position: absolute;
-  bottom: 114px;
+  bottom: 94px;
   left: 50%;
   transform: translateX(-50%);
   width: 36px;
@@ -2767,12 +2860,13 @@ body.war-room-active .stage-fullscreen-fab:hover {
 .chat-viewport {
   position: relative;
   z-index: 2;
-  height: 100%;
+  flex: 1 1 0%;
+  min-height: 0;
   overflow-y: auto;
-  padding: 16px 20px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   user-select: text;
 }
 
@@ -2782,13 +2876,13 @@ body.war-room-active .stage-fullscreen-fab:hover {
 .tactical-welcome-hero {
   flex-shrink: 0;
   position: relative;
-  margin: 6px auto 16px;
+  margin: 0 auto 8px;
   width: 100%;
   max-width: 860px;
   background: rgba(10, 16, 32, 0.78);
   border: 1px solid rgba(0, 243, 255, 0.35);
   border-radius: 12px;
-  padding: 20px 24px;
+  padding: 14px 16px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45), 0 0 24px rgba(0, 243, 255, 0.12);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -2805,10 +2899,9 @@ body.war-room-active .stage-fullscreen-fab:hover {
   transform: translateY(-16px) scale(0.96) !important;
   pointer-events: none !important;
   max-height: 0;
-  padding-top: 0;
-  padding-bottom: 0;
-  margin-top: 0;
-  margin-bottom: 0;
+  padding: 0 !important;
+  margin: 0 !important;
+  border-width: 0 !important;
   border-color: transparent;
   animation: none !important;
 }
@@ -3524,8 +3617,8 @@ body.war-room-active .stage-fullscreen-fab:hover {
 .docked-terminal-input {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 8px 10px;
   border-top: 1px solid var(--border-cyan);
   background: rgba(4, 10, 24, 0.95);
   backdrop-filter: blur(12px);
@@ -3551,14 +3644,14 @@ body.war-room-active .stage-fullscreen-fab:hover {
   background: rgba(10, 20, 42, 0.9);
   border: 1px solid rgba(0, 243, 255, 0.38);
   border-radius: 10px;
-  padding: 11px 14px;
+  padding: 9px 12px;
   color: var(--text-primary);
   font-family: var(--font-body);
   font-size: 13.5px;
   line-height: 20px;
   resize: none;
-  height: 44px;
-  min-height: 44px;
+  height: 40px;
+  min-height: 40px;
   max-height: 120px;
   outline: none;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
@@ -3580,17 +3673,17 @@ body.war-room-active .stage-fullscreen-fab:hover {
 
 .docked-terminal-input .btn-send,
 .btn-send {
-  width: 44px !important;
-  min-width: 44px !important;
-  max-width: 44px !important;
-  height: 44px !important;
-  min-height: 44px !important;
-  max-height: 44px !important;
+  width: 40px !important;
+  min-width: 40px !important;
+  max-width: 40px !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  max-height: 40px !important;
   padding: 0 !important;
   margin: 0 !important;
   border: none !important;
   border-radius: 10px !important;
-  flex: 0 0 44px !important;
+  flex: 0 0 40px !important;
   flex-shrink: 0 !important;
   display: inline-flex !important;
   align-items: center !important;
@@ -3959,36 +4052,53 @@ body.war-room-active .stage-fullscreen-fab:hover {
 
 /* Chat Terminal Panel Welcome Hero Responsiveness */
 .chat-terminal-panel .tactical-welcome-hero {
-  padding: 14px 16px;
-  margin: 4px 0 12px 0;
+  padding: 10px 12px;
+  margin: 0 0 8px 0;
   max-width: 100%;
 }
 
+.chat-terminal-panel .welcome-header {
+  padding-bottom: 6px;
+  margin-bottom: 8px;
+}
+
+.chat-terminal-panel .welcome-main {
+  gap: 11px;
+  margin-bottom: 9px;
+}
+
+.chat-terminal-panel .welcome-avatar-wrap {
+  width: 42px;
+  height: 42px;
+}
+
 .chat-terminal-panel .welcome-title {
-  font-size: 17px;
+  font-size: 16px;
+  margin-bottom: 3px;
 }
 
 .chat-terminal-panel .welcome-desc {
-  font-size: 12px;
+  font-size: 11.5px;
+  line-height: 1.4;
 }
 
 .chat-terminal-panel .welcome-readiness-grid {
   grid-template-columns: repeat(2, 1fr);
   gap: 6px;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
 }
 
 .chat-terminal-panel .readiness-card {
-  padding: 6px 8px;
+  padding: 5px 8px;
   gap: 6px;
 }
 
 .chat-terminal-panel .welcome-chips-container {
-  gap: 6px;
+  gap: 5px;
 }
 
 .chat-terminal-panel .welcome-chip {
-  padding: 4px 10px;
+  padding: 4px 9px;
   font-size: 10.5px;
 }
 

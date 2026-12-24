@@ -50,6 +50,12 @@ class TestPhase1Features(unittest.TestCase):
                 self.assertEqual(r_sw.json()["data"]["engine"], "ollama")
                 self.assertEqual(os.environ.get("KIRAHT_ENGINE"), "ollama")
 
+                # Switching to ollama with a stale Gemini model name must never corrupt active_model
+                r_guard = client.post("/api/engine", json={"engine": "ollama", "model": "gemini-3.1-flash-lite"})
+                self.assertEqual(r_guard.status_code, 200)
+                self.assertFalse(r_guard.json()["data"]["active_model"].startswith("gemini"))
+                self.assertFalse(os.environ.get("AI_MODEL", "qwen2.5:3b").startswith("gemini"))
+
                 handled, _, _, msg = core.check_deterministic_intent("/engine auto")
                 self.assertTrue(handled)
                 self.assertIn("AUTO", msg.upper())

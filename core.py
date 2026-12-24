@@ -586,6 +586,8 @@ def get_system_telemetry() -> Dict[str, Any]:
     gemini_ready = gemini_key_present and (_CACHED_GEMINI_CLIENT is not None or online)
     ollama_connected = is_ollama_connected()
     ollama_model = os.getenv("AI_MODEL", "qwen2.5:3b").strip() or "qwen2.5:3b"
+    if ollama_model.lower().startswith("gemini"):
+        ollama_model = "qwen2.5:3b"
     engine_env = os.getenv("KIRAHT_ENGINE", "auto").strip().lower()
     if engine_env == "gemini" and gemini_ready and online:
         ai_engine = f"Gemini Cloud ({gemini_model})"
@@ -794,6 +796,8 @@ def list_available_models() -> Dict[str, Any]:
 
     cur_engine = os.getenv("KIRAHT_ENGINE", "auto").strip().lower() or "auto"
     cur_ollama = os.getenv("AI_MODEL", "qwen2.5:3b").strip() or "qwen2.5:3b"
+    if cur_ollama.lower().startswith("gemini"):
+        cur_ollama = "qwen2.5:3b"
     cur_gemini = _resolve_gemini_model()
 
     ollama_models: List[str] = []
@@ -839,11 +843,24 @@ def set_ai_engine_config(engine: str = "auto", model: str = "", call_me: str = "
 
     os.environ["KIRAHT_ENGINE"] = eng
     mdl = (model or "").strip()
+    mdl_lower = mdl.lower()
     if mdl:
-        if eng == "gemini" or (eng == "auto" and mdl.startswith("gemini")):
-            os.environ["GEMINI_MODEL"] = mdl
+        if eng == "gemini":
+            if mdl_lower.startswith("gemini"):
+                os.environ["GEMINI_MODEL"] = mdl
+        elif eng == "ollama":
+            # Never let a stale Gemini selection overwrite the local Ollama model
+            if not mdl_lower.startswith("gemini"):
+                os.environ["AI_MODEL"] = mdl
         else:
-            os.environ["AI_MODEL"] = mdl
+            if mdl_lower.startswith("gemini"):
+                os.environ["GEMINI_MODEL"] = mdl
+            else:
+                os.environ["AI_MODEL"] = mdl
+
+    # Heal AI_MODEL if it was ever polluted with a Gemini model name
+    if (os.getenv("AI_MODEL", "").strip().lower()).startswith("gemini"):
+        os.environ["AI_MODEL"] = "qwen2.5:3b"
 
     if eng == "ollama":
         ensure_ollama_running(wait_seconds=3.0)

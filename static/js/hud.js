@@ -425,14 +425,38 @@
     if (data.ai && hudEngineSelect && document.activeElement !== hudEngineSelect && data.ai.engine_pref) {
       if (hudEngineSelect.value !== data.ai.engine_pref) {
         hudEngineSelect.value = data.ai.engine_pref;
-        if (latestModelsCache) populateModelOptions({ ...latestModelsCache, engine: data.ai.engine_pref });
+        const fallbackModels = {
+          engine: data.ai.engine_pref,
+          ollama_models: (latestModelsCache && latestModelsCache.ollama_models) || [data.core && data.core.model && !data.core.model.startsWith('gemini') ? data.core.model : 'qwen2.5:3b'],
+          gemini_models: (latestModelsCache && latestModelsCache.gemini_models) || ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3-flash-preview'],
+          ollama_model: (latestModelsCache && latestModelsCache.ollama_model) || 'qwen2.5:3b',
+          gemini_model: (latestModelsCache && latestModelsCache.gemini_model) || 'gemini-3.1-flash-lite'
+        };
+        populateModelOptions(fallbackModels);
       }
     }
     if (data.ai && hudModelSelect && document.activeElement !== hudModelSelect && data.ai.model) {
+      const engPref = (hudEngineSelect && hudEngineSelect.value) || data.ai.engine_pref || 'auto';
+      const firstOptVal = hudModelSelect.options.length > 0 ? hudModelSelect.options[0].value : '';
+      const needsOllamaRebuild = engPref === 'ollama' && firstOptVal.startsWith('gemini');
+      if (needsOllamaRebuild) {
+        populateModelOptions({
+          engine: 'ollama',
+          ollama_models: (latestModelsCache && latestModelsCache.ollama_models) || [data.ai.model.startsWith('gemini') ? 'qwen2.5:3b' : data.ai.model],
+          ollama_model: data.ai.model.startsWith('gemini') ? 'qwen2.5:3b' : data.ai.model
+        });
+      }
       const hasOpt = Array.from(hudModelSelect.options).some(o => o.value === data.ai.model);
       if (hasOpt && hudModelSelect.value !== data.ai.model) {
         hudModelSelect.value = data.ai.model;
       }
+    }
+    const welcomeActiveModel = document.getElementById('welcome-active-model');
+    if (welcomeActiveModel && data.ai && data.ai.model) {
+      const engPref = data.ai.engine_pref || 'auto';
+      welcomeActiveModel.textContent = engPref === 'ollama'
+        ? data.ai.model
+        : (engPref === 'gemini' ? data.ai.model : `${(data.core && data.core.model) || data.ai.model}`);
     }
 
     // Security Mode Pill
@@ -958,6 +982,7 @@
   function renderResourceWarningCard(alert) {
     if (!chatViewport || !alert) return;
     dismissWelcomeHero();
+    playGuardianAlertSound();
 
     const card = document.createElement('div');
     card.className = 'message-card assistant-card guardian-alert-card';
@@ -2175,6 +2200,35 @@
       osc.stop(now + 0.26);
     } catch (err) {
       console.warn('[SFX] Faah sound synth error:', err);
+    }
+  }
+
+  function playGuardianAlertSound() {
+    if (!isSfxEnabled) return;
+    try {
+      const ctx = getAudioContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const pulses = [
+        { offset: 0.0, freq: 880, dur: 0.12 },
+        { offset: 0.15, freq: 660, dur: 0.12 },
+        { offset: 0.30, freq: 988, dur: 0.18 }
+      ];
+      pulses.forEach(p => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(p.freq, now + p.offset);
+        gain.gain.setValueAtTime(0.004, now + p.offset);
+        gain.gain.linearRampToValueAtTime(0.11, now + p.offset + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + p.offset + p.dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + p.offset);
+        osc.stop(now + p.offset + p.dur + 0.02);
+      });
+    } catch (err) {
+      console.warn('[SFX] Guardian alert chime error:', err);
     }
   }
 
@@ -5861,7 +5915,9 @@
   const btnSaveNote = document.getElementById('btn-save-note');
   const notesModalList = document.getElementById('notes-modal-list');
 
+  const notesPinCount = document.getElementById('notes-pin-count');
   let cachedNotes = [];
+  const PIN_THEMES = ['pin-cyan', 'pin-purple', 'pin-amber', 'pin-emerald', 'pin-pink'];
 
   function renderNotesList(filterText) {
     if (!notesModalList) return;
@@ -5873,23 +5929,31 @@
         )
       : cachedNotes;
 
+    if (notesPinCount) {
+      notesPinCount.textContent = `${cachedNotes.length} ${cachedNotes.length === 1 ? 'PIN' : 'PINS'}`;
+    }
+
     notesModalList.innerHTML = '';
     if (!filtered.length) {
-      notesModalList.innerHTML = '<div style="font-size:11px; color:var(--text-muted); text-align:center; padding:12px 0;">No saved notes found.</div>';
+      notesModalList.innerHTML = '<div class="notes-empty-state">📌 No pinned notes yet. Add a quick note above to pin it to your board.</div>';
       return;
     }
 
-    filtered.slice().reverse().forEach(note => {
+    filtered.slice().reverse().forEach((note, idx) => {
       const card = document.createElement('div');
-      card.className = 'note-card-item';
+      const themeClass = PIN_THEMES[idx % PIN_THEMES.length];
+      card.className = `note-card-item ${themeClass}`;
       const ts = (note.timestamp || '').slice(0, 16).replace('T', ' ');
       card.innerHTML = `
         <div class="note-card-head">
-          <span class="note-card-title">📝 ${escapeHtml(note.title || 'Note')}</span>
-          <span class="note-card-time">${escapeHtml(ts)}</span>
-          <button class="btn-del-reminder" title="Delete note" type="button">✕</button>
+          <span class="note-card-title">📌 ${escapeHtml(note.title || 'Pinned Note')}</span>
+          <button class="btn-del-reminder" title="Unpin note" type="button">✕</button>
         </div>
         <div class="note-card-content">${escapeHtml(note.content || '')}</div>
+        <div class="note-card-foot">
+          <span class="note-pin-badge">PINNED</span>
+          <span class="note-card-time">${escapeHtml(ts)}</span>
+        </div>
       `;
       const delBtn = card.querySelector('.btn-del-reminder');
       if (delBtn) {
@@ -5968,11 +6032,17 @@
     }
     if (hudModelSelect) {
       const eng = (hudEngineSelect && hudEngineSelect.value) || modelsData.engine || 'auto';
+      const cleanOllama = (modelsData.ollama_models || []).filter(m => m && !m.toLowerCase().startsWith('gemini'));
+      const ollamaList = cleanOllama.length ? cleanOllama : ['qwen2.5:3b'];
+      const geminiList = (modelsData.gemini_models && modelsData.gemini_models.length)
+        ? modelsData.gemini_models
+        : ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3-flash-preview'];
+
       const list = eng === 'ollama'
-        ? (modelsData.ollama_models || ['qwen2.5:3b'])
+        ? ollamaList
         : eng === 'gemini'
-          ? (modelsData.gemini_models || ['gemini-3.1-flash-lite'])
-          : [...new Set([...(modelsData.gemini_models || []), ...(modelsData.ollama_models || [])])];
+          ? geminiList
+          : [...new Set([...geminiList, ...ollamaList])];
 
       hudModelSelect.innerHTML = '';
       list.forEach(m => {
@@ -5981,8 +6051,12 @@
         opt.textContent = m;
         hudModelSelect.appendChild(opt);
       });
-      const active = eng === 'ollama' ? (modelsData.ollama_model || list[0]) : (modelsData.gemini_model || list[0]);
+      let active = eng === 'ollama' ? (modelsData.ollama_model || list[0]) : (modelsData.gemini_model || list[0]);
+      if (eng === 'ollama' && (!active || active.toLowerCase().startsWith('gemini'))) {
+        active = list[0];
+      }
       if (active) hudModelSelect.value = active;
+      if (coreModelName && active) coreModelName.textContent = active;
     }
   }
 
@@ -6022,8 +6096,21 @@
   if (hudEngineSelect) {
     hudEngineSelect.addEventListener('change', function () {
       const eng = hudEngineSelect.value;
-      if (latestModelsCache) populateModelOptions({ ...latestModelsCache, engine: eng });
-      const chosenModel = hudModelSelect ? hudModelSelect.value : '';
+      const cache = latestModelsCache || {
+        ollama_models: ['qwen2.5:3b'],
+        gemini_models: ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3-flash-preview'],
+        ollama_model: 'qwen2.5:3b',
+        gemini_model: 'gemini-3.1-flash-lite'
+      };
+      populateModelOptions({ ...cache, engine: eng });
+      let chosenModel = hudModelSelect ? hudModelSelect.value : '';
+      if (eng === 'ollama' && chosenModel.toLowerCase().startsWith('gemini')) {
+        chosenModel = (cache.ollama_model && !cache.ollama_model.toLowerCase().startsWith('gemini'))
+          ? cache.ollama_model
+          : 'qwen2.5:3b';
+      } else if (eng === 'gemini' && chosenModel && !chosenModel.toLowerCase().startsWith('gemini')) {
+        chosenModel = cache.gemini_model || 'gemini-3.1-flash-lite';
+      }
       applyEngineSelection(eng, chosenModel);
     });
   }
