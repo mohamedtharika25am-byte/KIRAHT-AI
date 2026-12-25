@@ -107,6 +107,14 @@ class TestPhase1Features(unittest.TestCase):
         self.assertEqual(global_hotkeys.VK_SPACE, 0x20)
         self.assertTrue(hasattr(global_hotkeys, "HK_ORB_ALT_SPACE"))
 
+        # Verify FloatingOrbApp Tkinter widget construction succeeds cleanly (catches TclError)
+        with patch.object(floating_orb.FloatingOrbApp, "_start_ipc_server", return_value=None), \
+             patch.object(floating_orb.FloatingOrbApp, "_start_hotkey_listener", return_value=None), \
+             patch.object(floating_orb.FloatingOrbApp, "_sync_model_status_async", return_value=None):
+            orb = floating_orb.FloatingOrbApp(start_expanded=False)
+            orb.set_state("vision")
+            orb.shutdown()
+
         # /api/orb/ask integrates cleanly with core stream
         client = TestClient(web_server.app)
 

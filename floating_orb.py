@@ -261,7 +261,7 @@ class FloatingOrbApp:
 
     def _build_floating_pill(self) -> None:
         self.pill_frame = tk.Frame(self.root, bg=BG_DARK, bd=0, padx=6, pady=4)
-        self.pill_frame.pack(fill="both", expand=True, padx=1.5, pady=1.5)
+        self.pill_frame.pack(fill="both", expand=True, padx=2, pady=2)
 
         # Left glowing KIRAHT Logo Orb inside pill
         self.canvas = tk.Canvas(
@@ -295,7 +295,7 @@ class FloatingOrbApp:
         )
         self.pill_title_lbl.pack(anchor="w", pady=(3, 0))
         self.pill_state_lbl = tk.Label(
-            info_col, text="READY", bg=BG_DARK, fg=BORDER_CYAN, font=("Consolas", 7.5, "bold")
+            info_col, text="READY", bg=BG_DARK, fg=BORDER_CYAN, font=("Consolas", 8, "bold")
         )
         self.pill_state_lbl.pack(anchor="w")
 
@@ -309,7 +309,7 @@ class FloatingOrbApp:
             relief="flat", bd=0, font=("Segoe UI", 9), width=2, pady=2,
             cursor="hand2", command=self._trigger_screen_vision_click
         )
-        self.pill_vision_btn.pack(side="left", padx=1.5)
+        self.pill_vision_btn.pack(side="left", padx=1)
 
         self.pill_mic_btn = tk.Button(
             btns_wrap, text="🎙️", bg=BG_CARD, fg="#00f3ff",
@@ -317,7 +317,7 @@ class FloatingOrbApp:
             relief="flat", bd=0, font=("Segoe UI", 9), width=2, pady=2,
             cursor="hand2", command=self._start_voice_from_menu
         )
-        self.pill_mic_btn.pack(side="left", padx=1.5)
+        self.pill_mic_btn.pack(side="left", padx=1)
 
         self.pill_expand_btn = tk.Button(
             btns_wrap, text="⌘", bg=BG_CARD, fg=TEXT_PRIMARY,
@@ -325,7 +325,7 @@ class FloatingOrbApp:
             relief="flat", bd=0, font=("Consolas", 9, "bold"), width=2, pady=2,
             cursor="hand2", command=lambda: self.set_expanded(not self.is_expanded)
         )
-        self.pill_expand_btn.pack(side="left", padx=1.5)
+        self.pill_expand_btn.pack(side="left", padx=1)
 
         for widget in (self.canvas, self.pill_frame, info_col, self.pill_title_lbl, self.pill_state_lbl):
             widget.bind("<ButtonPress-1>", self._on_press)
@@ -365,7 +365,7 @@ class FloatingOrbApp:
 
         tk.Label(
             header, text="⚡ KIRAHT FLOATING COMMAND",
-            bg=BG_DARK, fg=BORDER_CYAN, font=("Consolas", 9.5, "bold")
+            bg=BG_DARK, fg=BORDER_CYAN, font=("Consolas", 10, "bold")
         ).pack(side="left")
 
         self.engine_btn = tk.Button(
@@ -457,7 +457,7 @@ class FloatingOrbApp:
 
         tk.Label(
             inner, text="Alt+Space: Toggle  •  👁️: See Screen (Freefall Vision)  •  Drag Pill: Move",
-            bg=BG_DARK, fg=TEXT_MUTED, font=("Consolas", 7.5)
+            bg=BG_DARK, fg=TEXT_MUTED, font=("Consolas", 8)
         ).pack(fill="x", pady=(5, 0))
 
     def _build_context_menu(self) -> None:
