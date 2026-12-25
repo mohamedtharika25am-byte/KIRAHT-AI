@@ -2113,7 +2113,7 @@ def main() -> None:
         return
 
     if "--web" in sys.argv or "-w" in sys.argv:
-        if "--orb" in sys.argv:
+        if "--no-orb" not in sys.argv:
             try:
                 from floating_orb import launch_orb_process
                 launch_orb_process(expanded=False)

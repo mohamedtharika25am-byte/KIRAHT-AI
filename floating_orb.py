@@ -1,7 +1,7 @@
 """
-KIRAHT AI — Floating Skydive-Style Desktop Mini-Orb (US-013)
-Always-on-top draggable circular logo orb + expandable quick command bar,
-accessible anywhere on Windows via click or global Alt+Space hotkey.
+KIRAHT AI — Floating Freefall/Skydive-Style Desktop Mini-Orb & Pill (US-013 / US-014)
+Always-on-top draggable desktop capsule + expandable quick command bar + click-through
+screen target highlight overlay, accessible anywhere on Windows via click or Alt+Space.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ import uuid
 import wave
 import webbrowser
 import tkinter as tk
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageTk
 
@@ -44,6 +44,7 @@ STATE_COLORS = {
     "idle": "#00f3ff",
     "listening": "#ff3366",
     "thinking": "#fbbf24",
+    "vision": "#a855f7",
     "done": "#10b981",
     "error": "#ff4b4b",
 }
@@ -62,35 +63,42 @@ _kernel32 = ctypes.windll.kernel32 if sys.platform == "win32" else None
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
-def clamp_orb_position(x: int, y: int, screen_w: int, screen_h: int, size: int = 72) -> Tuple[int, int]:
-    """Clamps orb coordinates within visible desktop work area."""
-    max_x = max(0, screen_w - size)
-    max_y = max(0, screen_h - size)
+def clamp_orb_position(
+    x: int,
+    y: int,
+    screen_w: int,
+    screen_h: int,
+    width: int = 204,
+    height: int = 54,
+) -> Tuple[int, int]:
+    """Clamps floating capsule coordinates within visible desktop work area."""
+    max_x = max(0, screen_w - width)
+    max_y = max(0, screen_h - height)
     return max(0, min(int(x), max_x)), max(0, min(int(y), max_y))
 
 
 def compute_popup_position(
     orb_x: int,
     orb_y: int,
-    orb_size: int,
+    orb_w: int,
+    orb_h: int,
     popup_w: int,
     popup_h: int,
     screen_w: int,
     screen_h: int,
 ) -> Tuple[int, int]:
-    """Computes clean screen-clamped position for the command bar beside the orb."""
-    # Prefer opening to the left of the orb if orb is on the right half, else to the right
-    if orb_x > screen_w // 2:
-        px = orb_x - popup_w - 12
+    """Computes clean screen-clamped position for the command bar beside or below the pill."""
+    # Align right edge with pill if on right half, else left edge
+    if orb_x + orb_w // 2 > screen_w // 2:
+        px = orb_x + orb_w - popup_w
     else:
-        px = orb_x + orb_size + 12
-    if px < 10 or px + popup_w > screen_w - 10:
-        px = max(10, min(orb_x - popup_w // 2 + orb_size // 2, screen_w - popup_w - 10))
+        px = orb_x
+    px = max(10, min(px, screen_w - popup_w - 10))
 
-    py = orb_y - 6
-    if py + popup_h > screen_h - 48:
-        py = max(10, screen_h - popup_h - 48)
-    py = max(10, py)
+    if orb_y + orb_h + 8 + popup_h <= screen_h - 48:
+        py = orb_y + orb_h + 8
+    else:
+        py = max(10, orb_y - popup_h - 8)
     return int(px), int(py)
 
 
@@ -145,7 +153,21 @@ def _force_window_foreground(hwnd: int) -> None:
         pass
 
 
-def _http_json(method: str, path: str, payload: Optional[dict] = None, timeout: float = 20.0) -> Tuple[bool, Dict[str, Any]]:
+def _make_click_through(hwnd: int) -> None:
+    """Applies WS_EX_LAYERED | WS_EX_TRANSPARENT so desktop hint rings never block clicks."""
+    if sys.platform != "win32" or not _user32 or not hwnd:
+        return
+    try:
+        GWL_EXSTYLE = -20
+        WS_EX_LAYERED = 0x00080000
+        WS_EX_TRANSPARENT = 0x00000020
+        cur = _user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        _user32.SetWindowLongW(hwnd, GWL_EXSTYLE, cur | WS_EX_LAYERED | WS_EX_TRANSPARENT)
+    except Exception:
+        pass
+
+
+def _http_json(method: str, path: str, payload: Optional[dict] = None, timeout: float = 25.0) -> Tuple[bool, Dict[str, Any]]:
     """Performs lightweight JSON HTTP call against running KIRAHT Web HUD server."""
     url = f"{SERVER_URL}{path}"
     data_bytes = json.dumps(payload).encode("utf-8") if payload is not None else None
@@ -185,29 +207,30 @@ def _upload_wav_for_transcription(wav_bytes: bytes, lang: str = "auto") -> Tuple
 
 
 class FloatingOrbApp:
-    """Floating circular KIRAHT orb with expandable Alt+Space quick-command bar."""
+    """Freefall-inspired always-visible floating KIRAHT Pill + Alt+Space Command Bar."""
 
-    ORB_SIZE = 72
-    POPUP_WIDTH = 440
-    POPUP_BASE_HEIGHT = 122
+    PILL_WIDTH = 204
+    PILL_HEIGHT = 54
+    POPUP_WIDTH = 460
+    POPUP_BASE_HEIGHT = 128
 
     def __init__(self, start_expanded: bool = False):
         self.root = tk.Tk()
-        self.root.title("KIRAHT Floating Orb")
+        self.root.title("KIRAHT Floating Pill")
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
-        self.root.configure(bg=TRANSPARENT_KEY)
-        if sys.platform == "win32":
-            self.root.attributes("-transparentcolor", TRANSPARENT_KEY)
+        self.root.configure(bg=BORDER_CYAN)
 
         self.screen_w = self.root.winfo_screenwidth()
         self.screen_h = self.root.winfo_screenheight()
 
         saved = load_orb_state()
-        init_x = saved.get("x", self.screen_w - 104)
-        init_y = saved.get("y", self.screen_h - 165)
-        self.orb_x, self.orb_y = clamp_orb_position(init_x, init_y, self.screen_w, self.screen_h, self.ORB_SIZE)
-        self.root.geometry(f"{self.ORB_SIZE}x{self.ORB_SIZE}+{self.orb_x}+{self.orb_y}")
+        init_x = saved.get("x", self.screen_w - self.PILL_WIDTH - 24)
+        init_y = saved.get("y", 92)
+        self.orb_x, self.orb_y = clamp_orb_position(
+            init_x, init_y, self.screen_w, self.screen_h, self.PILL_WIDTH, self.PILL_HEIGHT
+        )
+        self.root.geometry(f"{self.PILL_WIDTH}x{self.PILL_HEIGHT}+{self.orb_x}+{self.orb_y}")
 
         self.state_mode = "idle"
         self.pulse_phase = 0.0
@@ -223,7 +246,7 @@ class FloatingOrbApp:
         self.last_reply = ""
         self._stop_all = threading.Event()
 
-        self._build_orb_canvas()
+        self._build_floating_pill()
         self._build_command_popup()
         self._build_context_menu()
 
@@ -231,48 +254,85 @@ class FloatingOrbApp:
         self._start_hotkey_listener()
         self._sync_model_status_async()
         self._animate_ring()
+        self._keep_above_taskbar()
 
         if start_expanded:
             self.root.after(150, lambda: self.set_expanded(True))
 
-    def _build_orb_canvas(self) -> None:
+    def _build_floating_pill(self) -> None:
+        self.pill_frame = tk.Frame(self.root, bg=BG_DARK, bd=0, padx=6, pady=4)
+        self.pill_frame.pack(fill="both", expand=True, padx=1.5, pady=1.5)
+
+        # Left glowing KIRAHT Logo Orb inside pill
         self.canvas = tk.Canvas(
-            self.root,
-            width=self.ORB_SIZE,
-            height=self.ORB_SIZE,
-            bg=TRANSPARENT_KEY,
+            self.pill_frame,
+            width=42,
+            height=42,
+            bg=BG_DARK,
             highlightthickness=0,
             bd=0,
             cursor="hand2",
         )
-        self.canvas.pack(fill="both", expand=True)
+        self.canvas.pack(side="left", padx=(0, 6))
 
-        # Outer halo rings
         self.halo_outer = self.canvas.create_oval(
-            3, 3, self.ORB_SIZE - 3, self.ORB_SIZE - 3,
-            outline=STATE_COLORS["idle"], width=2.5, fill="#050e20"
+            2, 2, 40, 40, outline=STATE_COLORS["idle"], width=2, fill="#040b1c"
         )
         self.halo_arc = self.canvas.create_arc(
-            2, 2, self.ORB_SIZE - 2, self.ORB_SIZE - 2,
-            start=0, extent=110, style="arc",
-            outline="#ffffff", width=2
+            1, 1, 41, 41, start=0, extent=115, style="arc", outline="#ffffff", width=1.8
         )
-
-        # Circular cropped logo
-        self.logo_photo = self._load_circular_logo(self.ORB_SIZE - 14)
+        self.logo_photo = self._load_circular_logo(32)
         if self.logo_photo is not None:
-            self.canvas.create_image(self.ORB_SIZE // 2, self.ORB_SIZE // 2, image=self.logo_photo)
+            self.canvas.create_image(21, 21, image=self.logo_photo)
         else:
-            self.canvas.create_text(
-                self.ORB_SIZE // 2, self.ORB_SIZE // 2,
-                text="K", fill="#00f3ff", font=("Segoe UI", 18, "bold")
-            )
+            self.canvas.create_text(21, 21, text="K", fill="#00f3ff", font=("Segoe UI", 13, "bold"))
 
-        self.canvas.bind("<ButtonPress-1>", self._on_press)
-        self.canvas.bind("<B1-Motion>", self._on_drag)
-        self.canvas.bind("<ButtonRelease-1>", self._on_release)
-        self.canvas.bind("<Double-Button-1>", self._on_double_click)
-        self.canvas.bind("<Button-3>", self._on_right_click)
+        # Center Brand + Live State tag (also draggable)
+        info_col = tk.Frame(self.pill_frame, bg=BG_DARK, cursor="fleur")
+        info_col.pack(side="left", fill="y")
+        self.pill_title_lbl = tk.Label(
+            info_col, text="KIRAHT", bg=BG_DARK, fg=TEXT_PRIMARY, font=("Consolas", 9, "bold")
+        )
+        self.pill_title_lbl.pack(anchor="w", pady=(3, 0))
+        self.pill_state_lbl = tk.Label(
+            info_col, text="READY", bg=BG_DARK, fg=BORDER_CYAN, font=("Consolas", 7.5, "bold")
+        )
+        self.pill_state_lbl.pack(anchor="w")
+
+        # Right Quick Action Mini-Buttons (Freefall Vision, Mic, Expand)
+        btns_wrap = tk.Frame(self.pill_frame, bg=BG_DARK)
+        btns_wrap.pack(side="right", padx=(4, 0))
+
+        self.pill_vision_btn = tk.Button(
+            btns_wrap, text="👁️", bg=BG_CARD, fg="#d8b4fe",
+            activebackground="#231245", activeforeground="#ffffff",
+            relief="flat", bd=0, font=("Segoe UI", 9), width=2, pady=2,
+            cursor="hand2", command=self._trigger_screen_vision_click
+        )
+        self.pill_vision_btn.pack(side="left", padx=1.5)
+
+        self.pill_mic_btn = tk.Button(
+            btns_wrap, text="🎙️", bg=BG_CARD, fg="#00f3ff",
+            activebackground="#2d0f28", activeforeground="#ff5e8a",
+            relief="flat", bd=0, font=("Segoe UI", 9), width=2, pady=2,
+            cursor="hand2", command=self._start_voice_from_menu
+        )
+        self.pill_mic_btn.pack(side="left", padx=1.5)
+
+        self.pill_expand_btn = tk.Button(
+            btns_wrap, text="⌘", bg=BG_CARD, fg=TEXT_PRIMARY,
+            activebackground="#0e2954", activeforeground="#00f3ff",
+            relief="flat", bd=0, font=("Consolas", 9, "bold"), width=2, pady=2,
+            cursor="hand2", command=lambda: self.set_expanded(not self.is_expanded)
+        )
+        self.pill_expand_btn.pack(side="left", padx=1.5)
+
+        for widget in (self.canvas, self.pill_frame, info_col, self.pill_title_lbl, self.pill_state_lbl):
+            widget.bind("<ButtonPress-1>", self._on_press)
+            widget.bind("<B1-Motion>", self._on_drag)
+            widget.bind("<ButtonRelease-1>", self._on_release)
+            widget.bind("<Double-Button-1>", self._on_double_click)
+            widget.bind("<Button-3>", self._on_right_click)
 
     def _load_circular_logo(self, target_size: int) -> Optional[ImageTk.PhotoImage]:
         try:
@@ -304,18 +364,18 @@ class FloatingOrbApp:
         header.pack(fill="x", pady=(0, 6))
 
         tk.Label(
-            header, text="⚡ KIRAHT MINI ORB",
-            bg=BG_DARK, fg=BORDER_CYAN, font=("Consolas", 10, "bold")
+            header, text="⚡ KIRAHT FLOATING COMMAND",
+            bg=BG_DARK, fg=BORDER_CYAN, font=("Consolas", 9.5, "bold")
         ).pack(side="left")
 
         self.engine_btn = tk.Button(
             header, text="AUTO • gemini-3.1-flash-lite",
             bg=BG_CARD, fg="#8ff8ff", activebackground="#0e2954",
             activeforeground="#ffffff", relief="flat", bd=0,
-            font=("Consolas", 8, "bold"), padx=7, pady=2, cursor="hand2",
+            font=("Consolas", 8, "bold"), padx=6, pady=2, cursor="hand2",
             command=self._cycle_engine
         )
-        self.engine_btn.pack(side="left", padx=(8, 4))
+        self.engine_btn.pack(side="left", padx=(6, 4))
 
         tk.Button(
             header, text="✕", bg=BG_DARK, fg=TEXT_MUTED,
@@ -345,25 +405,34 @@ class FloatingOrbApp:
         self.entry.bind("<Return>", lambda _e: self._submit_prompt())
         self.entry.bind("<Escape>", lambda _e: self.set_expanded(False))
 
+        self.vision_btn = tk.Button(
+            input_row, text="👁️", bg="#1a1236", fg="#d8b4fe",
+            activebackground="#2f1f5e", activeforeground="#ffffff",
+            relief="flat", bd=0, font=("Segoe UI", 11),
+            width=3, padx=3, pady=4, cursor="hand2",
+            command=self._trigger_screen_vision_click
+        )
+        self.vision_btn.pack(side="left", padx=(5, 3))
+
         self.mic_btn = tk.Button(
             input_row, text="🎙️", bg="#0d2244", fg="#ffffff",
             activebackground="#2d0f28", activeforeground="#ff5e8a",
             relief="flat", bd=0, font=("Segoe UI", 11),
-            width=3, padx=4, pady=4, cursor="hand2",
+            width=3, padx=3, pady=4, cursor="hand2",
             command=self._toggle_voice_capture
         )
-        self.mic_btn.pack(side="left", padx=(6, 4))
+        self.mic_btn.pack(side="left", padx=(0, 3))
 
         self.send_btn = tk.Button(
             input_row, text="➔", bg=BORDER_CYAN, fg="#040814",
             activebackground="#5ef9ff", activeforeground="#040814",
             relief="flat", bd=0, font=("Segoe UI", 11, "bold"),
-            width=3, padx=4, pady=4, cursor="hand2",
+            width=3, padx=3, pady=4, cursor="hand2",
             command=self._submit_prompt
         )
         self.send_btn.pack(side="left")
 
-        # Reply container (hidden until reply arrives)
+        # Reply container
         self.reply_frame = tk.Frame(inner, bg="#040b18", pady=6, padx=8)
         self.reply_header = tk.Frame(self.reply_frame, bg="#040b18")
         self.reply_header.pack(fill="x", pady=(0, 3))
@@ -382,26 +451,40 @@ class FloatingOrbApp:
 
         self.reply_lbl = tk.Label(
             self.reply_frame, text="", bg="#040b18", fg=TEXT_PRIMARY,
-            font=("Segoe UI", 9), justify="left", anchor="w", wraplength=400
+            font=("Segoe UI", 9), justify="left", anchor="w", wraplength=420
         )
         self.reply_lbl.pack(fill="x")
 
-        # Footer hint
         tk.Label(
-            inner, text="Alt+Space: Toggle  •  Drag Orb: Move  •  Double-Click: Open HUD",
+            inner, text="Alt+Space: Toggle  •  👁️: See Screen (Freefall Vision)  •  Drag Pill: Move",
             bg=BG_DARK, fg=TEXT_MUTED, font=("Consolas", 7.5)
         ).pack(fill="x", pady=(5, 0))
 
     def _build_context_menu(self) -> None:
-        self.menu = tk.Menu(self.root, tearoff=0, bg=BG_DARK, fg=TEXT_PRIMARY, activebackground="#0e2a54", activeforeground=BORDER_CYAN)
+        self.menu = tk.Menu(
+            self.root, tearoff=0, bg=BG_DARK, fg=TEXT_PRIMARY,
+            activebackground="#0e2a54", activeforeground=BORDER_CYAN
+        )
         self.menu.add_command(label="⚡ Command Bar (Alt+Space)", command=lambda: self.set_expanded(not self.is_expanded))
+        self.menu.add_command(label="👁️ See Screen (Freefall Vision)", command=self._trigger_screen_vision_click)
         self.menu.add_command(label="🎙️ Voice Command", command=self._start_voice_from_menu)
         self.menu.add_command(label="🌐 Open Full Web HUD", command=self._open_full_hud)
         self.menu.add_separator()
-        self.menu.add_command(label="🔄 Switch AI Engine", command=self._cycle_engine)
-        self.menu.add_command(label="👁️ Hide Orb (Alt+Space restores)", command=self._hide_orb_temporarily)
+        self.menu.add_command(label="🔄 Cycle AI Engine", command=self._cycle_engine)
+        self.menu.add_command(label="👁️ Hide Pill (Alt+Space restores)", command=self._hide_orb_temporarily)
         self.menu.add_separator()
-        self.menu.add_command(label="✖ Quit Floating Orb", command=self.shutdown)
+        self.menu.add_command(label="✖ Quit Floating Pill", command=self.shutdown)
+
+    def _keep_above_taskbar(self) -> None:
+        if self._stop_all.is_set():
+            return
+        try:
+            self.root.lift()
+            if self.is_expanded:
+                self.popup.lift()
+        except Exception:
+            pass
+        self.root.after(2500, self._keep_above_taskbar)
 
     def _on_press(self, event) -> None:
         self._drag_start = (event.x_root, event.y_root)
@@ -415,9 +498,12 @@ class FloatingOrbApp:
         dy = event.y_root - self._drag_start[1]
         if abs(dx) > 5 or abs(dy) > 5:
             self._was_dragged = True
-        nx, ny = clamp_orb_position(self._orb_origin[0] + dx, self._orb_origin[1] + dy, self.screen_w, self.screen_h, self.ORB_SIZE)
+        nx, ny = clamp_orb_position(
+            self._orb_origin[0] + dx, self._orb_origin[1] + dy,
+            self.screen_w, self.screen_h, self.PILL_WIDTH, self.PILL_HEIGHT
+        )
         self.orb_x, self.orb_y = nx, ny
-        self.root.geometry(f"{self.ORB_SIZE}x{self.ORB_SIZE}+{nx}+{ny}")
+        self.root.geometry(f"{self.PILL_WIDTH}x{self.PILL_HEIGHT}+{nx}+{ny}")
         if self.is_expanded:
             self._reposition_popup()
 
@@ -446,7 +532,7 @@ class FloatingOrbApp:
         self.popup.update_idletasks()
         cur_h = max(self.POPUP_BASE_HEIGHT, self.popup.winfo_reqheight())
         px, py = compute_popup_position(
-            self.orb_x, self.orb_y, self.ORB_SIZE,
+            self.orb_x, self.orb_y, self.PILL_WIDTH, self.PILL_HEIGHT,
             self.POPUP_WIDTH, cur_h, self.screen_w, self.screen_h
         )
         self.popup.geometry(f"{self.POPUP_WIDTH}x{cur_h}+{px}+{py}")
@@ -471,15 +557,108 @@ class FloatingOrbApp:
     def set_state(self, mode: str) -> None:
         if mode in STATE_COLORS:
             self.state_mode = mode
+            labels = {
+                "idle": "READY",
+                "listening": "LISTENING",
+                "thinking": "THINKING",
+                "vision": "VISION",
+                "done": "DONE",
+                "error": "ERROR",
+            }
+            try:
+                self.pill_state_lbl.config(text=labels.get(mode, "READY"), fg=STATE_COLORS[mode])
+            except Exception:
+                pass
 
     def _animate_ring(self) -> None:
         if self._stop_all.is_set():
             return
-        self.pulse_phase = (self.pulse_phase + (16 if self.state_mode in ("listening", "thinking") else 6)) % 360
+        self.pulse_phase = (self.pulse_phase + (16 if self.state_mode in ("listening", "thinking", "vision") else 6)) % 360
         color = STATE_COLORS.get(self.state_mode, "#00f3ff")
         self.canvas.itemconfig(self.halo_outer, outline=color)
         self.canvas.itemconfig(self.halo_arc, start=self.pulse_phase, outline="#ffffff" if self.state_mode != "idle" else color)
         self.root.after(45, self._animate_ring)
+
+    def show_target_highlight(self, x: int, y: int, label: str = "TARGET") -> None:
+        """Displays a brief Freefall-style click-through target ring on desktop coordinates."""
+        try:
+            size = 96
+            ring = tk.Toplevel(self.root)
+            ring.overrideredirect(True)
+            ring.attributes("-topmost", True)
+            ring.configure(bg=TRANSPARENT_KEY)
+            if sys.platform == "win32":
+                ring.attributes("-transparentcolor", TRANSPARENT_KEY)
+            rx = max(0, min(int(x) - size // 2, self.screen_w - size))
+            ry = max(0, min(int(y) - size // 2, self.screen_h - size))
+            ring.geometry(f"{size}x{size}+{rx}+{ry}")
+            ring.update_idletasks()
+            _make_click_through(ring.winfo_id())
+
+            c = tk.Canvas(ring, width=size, height=size, bg=TRANSPARENT_KEY, highlightthickness=0, bd=0)
+            c.pack(fill="both", expand=True)
+            c.create_oval(10, 10, size - 10, size - 10, outline="#00f3ff", width=3)
+            c.create_oval(24, 24, size - 24, size - 24, outline="#ff3366", width=2)
+            c.create_line(size // 2, 2, size // 2, 20, fill="#00f3ff", width=2)
+            c.create_line(size // 2, size - 20, size // 2, size - 2, fill="#00f3ff", width=2)
+            c.create_text(size // 2, size - 8, text=label[:16], fill="#00f3ff", font=("Consolas", 8, "bold"))
+            ring.after(1600, ring.destroy)
+        except Exception:
+            pass
+
+    def _trigger_screen_vision_click(self) -> None:
+        if self.is_busy:
+            return
+        user_q = self.prompt_var.get().strip() if hasattr(self, "prompt_var") else ""
+        prompt = user_q or "Describe what is currently visible on my screen and highlight any errors or next steps."
+        if user_q:
+            self.prompt_var.set("")
+        self.is_busy = True
+        self.set_state("vision")
+        self.set_expanded(True)
+        self.reply_meta_lbl.config(text="👁️ ANALYZING SCREEN...", fg="#d8b4fe")
+        self.reply_lbl.config(text="Capturing active screen & running vision...")
+        self.reply_frame.pack(fill="x", pady=(7, 0))
+        self._reposition_popup()
+
+        # Briefly hide popup during screenshot so KIRAHT sees the user's app underneath cleanly
+        self.popup.withdraw()
+        self.root.withdraw()
+
+        def _worker():
+            time.sleep(0.18)
+            ok, res = _http_json(
+                "POST",
+                "/api/vision/screen",
+                {"prompt": prompt, "execute_action": any(k in prompt.lower() for k in ("click", "tap", "scroll"))},
+                timeout=35.0,
+            )
+            if not ok or not res.get("reply"):
+                try:
+                    from core import analyze_screen_with_vision
+                    res = analyze_screen_with_vision(prompt, execute_action=any(k in prompt.lower() for k in ("click", "tap", "scroll")))
+                except Exception as exc:
+                    res = {"reply": f"Vision error: {exc}"}
+
+            reply_text = str(res.get("reply") or "Screen checked, Sir.").strip()
+            coords = res.get("coords")
+
+            def _restore():
+                self.is_busy = False
+                self.last_reply = reply_text
+                self.root.deiconify()
+                self.set_state("done")
+                self.reply_meta_lbl.config(text="👁️ FREEFALL VISION", fg="#d8b4fe")
+                self.reply_lbl.config(text=reply_text[:520] + ("..." if len(reply_text) > 520 else ""))
+                self.reply_frame.pack(fill="x", pady=(7, 0))
+                self.set_expanded(True)
+                if isinstance(coords, list) and len(coords) == 2:
+                    self.show_target_highlight(coords[0], coords[1], "VISION TARGET")
+                self.root.after(2000, lambda: self.set_state("idle"))
+
+            self.root.after(0, _restore)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _sync_model_status_async(self) -> None:
         def _worker():
@@ -561,9 +740,9 @@ class FloatingOrbApp:
             if ok and res.get("status") == "success":
                 reply_text = str(res.get("reply") or "").strip()
             else:
-                # Direct offline/standalone fallback when Web HUD server isn't running
                 try:
                     from core import process_user_message_stream
+
                     async def _run_local():
                         txt = ""
                         async for ev in process_user_message_stream(prompt):
@@ -572,6 +751,7 @@ class FloatingOrbApp:
                             elif ev.get("type") == "done" and ev.get("full_text"):
                                 txt = str(ev["full_text"])
                         return txt.strip()
+
                     reply_text = asyncio.run(_run_local())
                 except Exception as exc:
                     reply_text = f"Error: {exc}"
@@ -635,6 +815,7 @@ class FloatingOrbApp:
         wav_bytes = b""
         try:
             import pyaudio
+            import struct
             rate = 16000
             chunk = 1024
             pa = pyaudio.PyAudio()
@@ -644,13 +825,11 @@ class FloatingOrbApp:
             heard_voice = False
             silent_chunks = 0
             try:
-                for i in range(max_chunks):
+                for _ in range(max_chunks):
                     if self._voice_stop_event.is_set() or self._stop_all.is_set():
                         break
                     data = stream.read(chunk, exception_on_overflow=False)
                     frames.append(data)
-                    # Simple 16-bit PCM RMS silence detection
-                    import struct
                     samples = struct.unpack(f"<{len(data) // 2}h", data)
                     rms = math.sqrt(sum(s * s for s in samples) / max(1, len(samples)))
                     if rms > 420:
@@ -688,7 +867,6 @@ class FloatingOrbApp:
 
         ok, text = _upload_wav_for_transcription(wav_bytes, lang="auto")
         if not ok or not text:
-            # Offline SpeechRecognition fallback when server isn't running
             try:
                 import speech_recognition as sr
                 rec = sr.Recognizer()
@@ -725,13 +903,23 @@ class FloatingOrbApp:
                     except socket.timeout:
                         continue
                     with conn:
-                        cmd = conn.recv(128).decode("utf-8", errors="ignore").strip().upper()
-                        if cmd == "TOGGLE":
+                        cmd_raw = conn.recv(256).decode("utf-8", errors="ignore").strip()
+                        cmd_upper = cmd_raw.upper()
+                        if cmd_upper == "TOGGLE":
                             self.root.after(0, lambda: self.set_expanded(not self.is_expanded))
-                        elif cmd in ("SHOW", "FOCUS"):
+                        elif cmd_upper in ("SHOW", "FOCUS"):
                             self.root.after(0, lambda: self.set_expanded(True))
-                        elif cmd == "HIDE":
+                        elif cmd_upper == "HIDE":
                             self.root.after(0, lambda: self.set_expanded(False))
+                        elif cmd_upper.startswith("HIGHLIGHT "):
+                            parts = cmd_raw.split(None, 3)
+                            if len(parts) >= 3:
+                                try:
+                                    hx, hy = int(parts[1]), int(parts[2])
+                                    lbl = parts[3] if len(parts) > 3 else "TARGET"
+                                    self.root.after(0, lambda x=hx, y=hy, lb=lbl: self.show_target_highlight(x, y, lb))
+                                except ValueError:
+                                    pass
             except Exception:
                 pass
             finally:
@@ -800,8 +988,8 @@ class FloatingOrbApp:
 
 
 def launch_orb_process(expanded: bool = False) -> None:
-    """Focuses an existing Floating Orb or starts a detached windowless instance."""
-    if send_orb_ipc_command("SHOW" if expanded else "TOGGLE"):
+    """Focuses an existing Floating Pill/Orb or starts a detached windowless instance."""
+    if send_orb_ipc_command("SHOW" if expanded else "SHOW"):
         return
     args = [sys.executable, os.path.abspath(__file__)]
     if expanded:
@@ -814,7 +1002,6 @@ def launch_orb_process(expanded: bool = False) -> None:
 
 
 if __name__ == "__main__":
-    # Single-instance check: if orb already runs, just reveal/toggle it
     start_exp = "--expanded" in sys.argv
     if send_orb_ipc_command("SHOW" if start_exp else "TOGGLE"):
         sys.exit(0)

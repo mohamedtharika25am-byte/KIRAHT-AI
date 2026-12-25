@@ -96,11 +96,11 @@ class TestPhase1Features(unittest.TestCase):
         import global_hotkeys
 
         # Clamping and popup placement keep orb & bar within screen bounds
-        x, y = floating_orb.clamp_orb_position(2500, -30, 1920, 1080, 72)
-        self.assertEqual((x, y), (1848, 0))
-        px, py = floating_orb.compute_popup_position(1848, 900, 72, 440, 140, 1920, 1080)
+        x, y = floating_orb.clamp_orb_position(2500, -30, 1920, 1080, 204, 54)
+        self.assertEqual((x, y), (1716, 0))
+        px, py = floating_orb.compute_popup_position(1716, 900, 204, 54, 460, 140, 1920, 1080)
         self.assertGreaterEqual(px, 10)
-        self.assertLessEqual(px + 440, 1920)
+        self.assertLessEqual(px + 460, 1920)
         self.assertLessEqual(py + 140, 1080)
 
         # Global Alt+Space hotkey registration constants exist
@@ -120,6 +120,38 @@ class TestPhase1Features(unittest.TestCase):
             data = resp.json()
             self.assertEqual(data["status"], "success")
             self.assertEqual(data["reply"], "Orb operational, Sir.")
+
+    def test_freefall_screen_vision_and_desktop_actions(self):
+        with tempfile.TemporaryDirectory() as td:
+            shot = os.path.join(td, "vision_test.png")
+            with open(shot, "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\n")
+
+            fake_resp = type("Resp", (), {
+                "text": '{"action":"click","x_norm":500,"y_norm":500,"label":"Submit","reply":"Clicking Submit button."}'
+            })()
+
+            class _FakeModels:
+                def generate_content(self, **_kw):
+                    return fake_resp
+
+            fake_client = type("Client", (), {"models": _FakeModels()})()
+            clicks = []
+
+            with patch("system_tools.take_silent_screenshot", return_value=shot), \
+                 patch("system_tools.get_active_window_info", return_value={"hwnd": 1, "title": "Chrome", "screen_w": 1920, "screen_h": 1080}), \
+                 patch("system_tools.click_screen_coords", side_effect=lambda x, y, **kw: (clicks.append((x, y)), (True, f"Clicked ({x}, {y})"))[1]), \
+                 patch("core.get_gemini_client", return_value=(fake_client, "gemini-3.1-flash-lite")), \
+                 patch("core.is_online", return_value=True):
+                res = core.analyze_screen_with_vision("click Submit button", execute_action=True)
+                self.assertEqual(res["status"], "success")
+                self.assertEqual(res["coords"], [960, 540])
+                self.assertEqual(clicks, [(960, 540)])
+
+                client = TestClient(web_server.app)
+                r_vis = client.post("/api/vision/screen", json={"prompt": "What is on screen?"})
+                self.assertEqual(r_vis.status_code, 200)
+                self.assertEqual(r_vis.json()["status"], "success")
 
 
 if __name__ == "__main__":

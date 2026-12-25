@@ -1887,6 +1887,7 @@
 
   if (chatInput) {
     const SLASH_COMMANDS = [
+      { cmd: '/screen ', desc: 'Freefall Screen Vision: inspect active screen', run: 'fill' },
       { cmd: '/notes', desc: 'Open Pinterest-style Pinboard Notes', run: 'open_notes' },
       { cmd: '/status', desc: 'Run full workstation hardware diagnostics', run: 'send' },
       { cmd: '/engine auto', desc: 'Switch AI engine to Hybrid Auto', run: 'send' },
@@ -6027,6 +6028,8 @@
   // PHASE 1: PERSISTENT NOTES MODAL (US-007) & MODEL SWITCHER (US-009)
   // =========================================================================
   const btnNotesModal = document.getElementById('btn-notes-modal');
+  const btnScreenVision = document.getElementById('btn-screen-vision');
+  const btnLaunchOrb = document.getElementById('btn-launch-orb');
   const welcomeChipNotes = document.getElementById('welcome-chip-notes');
   const notesModal = document.getElementById('notes-modal');
   const btnCloseNotes = document.getElementById('btn-close-notes');
@@ -6105,6 +6108,48 @@
   }
 
   if (btnNotesModal) btnNotesModal.addEventListener('click', openNotesModal);
+  if (btnLaunchOrb) {
+    btnLaunchOrb.addEventListener('click', async function () {
+      try {
+        await fetch('/api/orb/launch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expanded: true })
+        });
+        showVoiceToast('🛸 Floating Pill activated on desktop (Alt+Space)', 'info');
+      } catch (e) {}
+    });
+  }
+  if (btnScreenVision) {
+    btnScreenVision.addEventListener('click', async function () {
+      dismissWelcomeHero();
+      const nowTime = getCurrentTime();
+      appendMessageCard('user', '👁️ Analyze what is on my screen', nowTime);
+      showThinkingIndicator();
+      setGeneratingState(true);
+      try {
+        const resp = await fetch('/api/vision/screen', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: 'Describe what is visible on my screen and highlight any errors or helpful next steps.' })
+        });
+        const data = await resp.json();
+        removeThinkingIndicator();
+        setGeneratingState(false);
+        const meta = {
+          engine: 'vision',
+          source_label: 'FREEFALL VISION',
+          screenshot_url: data.screenshot_url || ''
+        };
+        appendMessageCard('assistant', data.reply || 'Screen checked, Sir.', getCurrentTime(), meta);
+        playReplyFaahSound();
+      } catch (err) {
+        removeThinkingIndicator();
+        setGeneratingState(false);
+        appendMessageCard('assistant', `Screen vision error: ${err.message}`, getCurrentTime());
+      }
+    });
+  }
   if (welcomeChipNotes) welcomeChipNotes.addEventListener('click', openNotesModal);
   if (btnCloseNotes) btnCloseNotes.addEventListener('click', () => { if (notesModal) notesModal.style.display = 'none'; });
   if (notesModal) {

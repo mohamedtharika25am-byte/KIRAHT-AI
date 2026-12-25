@@ -2110,3 +2110,104 @@ def type_text_into_window(
     except Exception as err:
         return False, f"{call_me}, failed to type text: {err}"
 
+
+def get_active_window_info() -> dict:
+    """Returns active foreground window title, HWND, and primary desktop resolution."""
+    import ctypes
+    user32 = ctypes.windll.user32
+    hwnd = user32.GetForegroundWindow()
+    title = ""
+    if hwnd:
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length > 0:
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            title = buf.value.strip()
+    return {
+        "hwnd": int(hwnd) if hwnd else 0,
+        "title": title,
+        "screen_w": int(user32.GetSystemMetrics(0) or 1920),
+        "screen_h": int(user32.GetSystemMetrics(1) or 1080),
+    }
+
+
+def click_screen_coords(
+    x: int,
+    y: int,
+    button: str = "left",
+    double: bool = False,
+    call_me: str = "Sir",
+) -> tuple[bool, str]:
+    """Moves cursor to (x, y) and performs a Win32 mouse click."""
+    import ctypes
+    user32 = ctypes.windll.user32
+    sw = int(user32.GetSystemMetrics(0) or 1920)
+    sh = int(user32.GetSystemMetrics(1) or 1080)
+    tx = max(0, min(int(x), sw - 1))
+    ty = max(0, min(int(y), sh - 1))
+    user32.SetCursorPos(tx, ty)
+    time.sleep(0.04)
+
+    btn = (button or "left").strip().lower()
+    down_flag, up_flag = (0x0008, 0x0010) if btn == "right" else (0x0002, 0x0004)
+    clicks = 2 if double else 1
+    for _ in range(clicks):
+        user32.mouse_event(down_flag, 0, 0, 0, 0)
+        time.sleep(0.02)
+        user32.mouse_event(up_flag, 0, 0, 0, 0)
+        if double:
+            time.sleep(0.06)
+    kind = "Double-clicked" if double else ("Right-clicked" if btn == "right" else "Clicked")
+    return True, f"{call_me}, {kind} screen target at ({tx}, {ty})."
+
+
+def scroll_screen(direction: str = "down", clicks: int = 4, call_me: str = "Sir") -> tuple[bool, str]:
+    """Scrolls the active desktop window vertically via Win32 MOUSEEVENTF_WHEEL."""
+    import ctypes
+    user32 = ctypes.windll.user32
+    d = (direction or "down").strip().lower()
+    delta = 120 * max(1, min(int(clicks), 15))
+    if d in ("down", "bottom", "below"):
+        delta = -delta
+    user32.mouse_event(0x0800, 0, 0, delta, 0)
+    return True, f"{call_me}, scrolled {d}."
+
+
+def press_hotkey(combo: str, call_me: str = "Sir") -> tuple[bool, str]:
+    """Sends a keyboard shortcut combination (e.g., 'ctrl+c', 'alt+tab', 'ctrl+s') via Win32."""
+    import ctypes
+    vk_map = {
+        "ctrl": 0x11, "control": 0x11,
+        "alt": 0x12,
+        "shift": 0x10,
+        "win": 0x5B,
+        "enter": 0x0D, "return": 0x0D,
+        "tab": 0x09,
+        "esc": 0x1B, "escape": 0x1B,
+        "space": 0x20,
+        "backspace": 0x08,
+        "delete": 0x2E, "del": 0x2E,
+        "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27,
+        "pgup": 0x21, "pageup": 0x21, "pgdn": 0x22, "pagedown": 0x22,
+        "home": 0x24, "end": 0x23,
+    }
+    for ch in "abcdefghijklmnopqrstuvwxyz0123456789":
+        vk_map[ch] = ord(ch.upper())
+    for n in range(1, 13):
+        vk_map[f"f{n}"] = 0x70 + (n - 1)
+
+    parts = [p.strip().lower() for p in re.split(r"[\+\s]+", combo or "") if p.strip()]
+    vks = [vk_map[p] for p in parts if p in vk_map]
+    if not vks:
+        return False, f"{call_me}, unsupported hotkey '{combo}'."
+
+    user32 = ctypes.windll.user32
+    for vk in vks:
+        user32.keybd_event(vk, 0, 0, 0)
+        time.sleep(0.02)
+    for vk in reversed(vks):
+        user32.keybd_event(vk, 0, 0x0002, 0)
+        time.sleep(0.02)
+    return True, f"{call_me}, pressed {' + '.join(p.upper() for p in parts)}."
+
+

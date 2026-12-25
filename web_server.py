@@ -308,6 +308,54 @@ async def post_orb_ask(request: Request):
         return {"status": "error", "message": str(e)}
 
 
+@app.post("/api/orb/launch")
+async def post_orb_launch(request: Request):
+    """Launches or brings the Floating Desktop Pill/Orb to front."""
+    try:
+        expanded = False
+        try:
+            body = await request.json()
+            expanded = bool(body.get("expanded", False))
+        except Exception:
+            pass
+        from floating_orb import launch_orb_process
+        await asyncio.to_thread(launch_orb_process, expanded)
+        return {"status": "success", "message": "Floating KIRAHT Pill launched on desktop."}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+@app.post("/api/vision/screen")
+async def post_vision_screen(request: Request):
+    """Freefall-style Screen Vision endpoint: analyzes active desktop screen."""
+    try:
+        prompt = "Describe what is currently visible on my screen and flag any errors or helpful next actions."
+        execute_action = False
+        try:
+            body = await request.json()
+            if body.get("prompt"):
+                prompt = str(body["prompt"]).strip()
+            execute_action = bool(body.get("execute_action", False))
+        except Exception:
+            pass
+        from core import analyze_screen_with_vision
+        mem = load_memory()
+        call_me = mem.get("call_me", "Sir")
+        res = await asyncio.to_thread(analyze_screen_with_vision, prompt, call_me, execute_action)
+        shot_url = ""
+        if res.get("screenshot_path") and os.path.exists(res["screenshot_path"]):
+            shot_url = f"/screenshots/{os.path.basename(res['screenshot_path'])}"
+        return {
+            "status": res.get("status", "success"),
+            "reply": res.get("reply", ""),
+            "screenshot_url": shot_url,
+            "action": res.get("action"),
+            "coords": res.get("coords"),
+        }
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
 @app.post("/api/quick-action")
 async def handle_quick_action(req: QuickActionRequest):
     """Executes predefined dashboard quick actions."""
@@ -1383,6 +1431,12 @@ def run_server(host: str = "127.0.0.1", port: int = 8000):
         start_global_hotkeys()
     except Exception as hk_err:
         print(f"[!] Global hotkeys warning: {hk_err}")
+    if "--no-orb" not in sys.argv and os.getenv("KIRAHT_NO_ORB", "0").strip() != "1":
+        try:
+            from floating_orb import launch_orb_process
+            launch_orb_process(expanded=False)
+        except Exception as orb_err:
+            print(f"[!] Floating Orb warning: {orb_err}")
     threading.Thread(target=_auto_open_browser, args=(url,), daemon=True).start()
     dev_reload = os.getenv("KIRAHT_DEV_RELOAD", "0").strip() == "1"
     uvicorn_kwargs: Dict[str, Any] = {
