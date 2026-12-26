@@ -28,4 +28,4 @@
 - [x] **US-011**: Antigravity-Style Unified Model & Engine Selector Popover in KIRAHT CORE
 - [x] **US-012**: Slash Command Palette (`/`), One-Click Response Copy & Chat Markdown Export
 - [x] **US-013**: Floating Skydive-Style Desktop Mini-Orb (`floating_orb.py` + global `Alt+Space` hotkey + `--orb` flag)
-- [x] **US-014**: Freefall-Inspired Screen Vision (`analyze_screen_with_vision`), Click-Through Target Highlight, Win32 Mouse/Scroll/Hotkey & Floating Pill HUD
+- [x] **US-014**: Freefall Screen Brain (`screen_brain.py`), Rolling Prev/Current Screen Memory, Windows UIA Tree, `WDA_EXCLUDEFROMCAPTURE` Laptop Dynamic Island, & File/QR Bugfixes

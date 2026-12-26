@@ -1,12 +1,20 @@
 """
-KIRAHT AI — Floating Freefall/Skydive-Style Desktop Mini-Orb & Pill (US-013 / US-014)
-Always-on-top draggable desktop capsule + expandable quick command bar + click-through
-screen target highlight overlay, accessible anywhere on Windows via click or Alt+Space.
+KIRAHT AI — Laptop Dynamic Island & Floating Screen Assistant (US-013 / US-014)
+
+Features:
+- Top-center Apple Dynamic Island-style morphing pill (pywebview + Win32 CreateRoundRectRgn).
+- WDA_EXCLUDEFROMCAPTURE (0x00000011): visible to you at all times, invisible to screenshots
+  (never flickers or disappears when clicking buttons).
+- Spacious mistouch-free controls (288x46 idle -> 640x380 expanded notch drawer).
+- Freefall Screen Brain integration: Prev Screen vs Current Screen frame selector & UIA vision.
+- Hardware Mic auto-selection for PyAudio (skips AudioRelay Virtual Mic / Stereo Mix).
+- Global Alt+Space hotkey + localhost IPC control port (127.0.0.1:48912).
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import ctypes
 from ctypes import wintypes
 import io
@@ -14,40 +22,24 @@ import json
 import math
 import os
 import socket
+import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
 import uuid
 import wave
 import webbrowser
-import tkinter as tk
-from typing import Any, Dict, Optional, Tuple
-
-from PIL import Image, ImageDraw, ImageTk
+from typing import Any, Dict, List, Optional, Tuple
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOGO_PATH = os.path.join(BASE_DIR, "static", "img", "kiraht_ai_logo.png")
 ORB_STATE_FILE = os.path.join(BASE_DIR, "orb_state.json")
 ORB_IPC_PORT = 48912
 SERVER_URL = os.getenv("KIRAHT_HUD_URL", "http://127.0.0.1:8000").rstrip("/")
-
-TRANSPARENT_KEY = "#010203"
-BG_DARK = "#061024"
-BG_CARD = "#0a1a38"
-BORDER_CYAN = "#00f3ff"
-TEXT_PRIMARY = "#ecf8ff"
-TEXT_MUTED = "#8eb4d4"
-
-STATE_COLORS = {
-    "idle": "#00f3ff",
-    "listening": "#ff3366",
-    "thinking": "#fbbf24",
-    "vision": "#a855f7",
-    "done": "#10b981",
-    "error": "#ff4b4b",
-}
+WEBVIEW_STORAGE_DIR = os.path.join(tempfile.gettempdir(), "kiraht_dynamic_island_wv2")
 
 MOD_ALT = 0x0001
 MOD_NOREPEAT = 0x4000
@@ -55,11 +47,12 @@ VK_SPACE = 0x20
 VK_MENU = 0x12
 WM_HOTKEY = 0x0312
 HK_ALT_SPACE = 9101
+WDA_EXCLUDEFROMCAPTURE = 0x00000011
 
 _user32 = ctypes.windll.user32 if sys.platform == "win32" else None
+_gdi32 = ctypes.windll.gdi32 if sys.platform == "win32" else None
 _kernel32 = ctypes.windll.kernel32 if sys.platform == "win32" else None
 
-# Direct localhost HTTP opener bypassing any OS proxy settings
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -68,10 +61,10 @@ def clamp_orb_position(
     y: int,
     screen_w: int,
     screen_h: int,
-    width: int = 204,
-    height: int = 54,
+    width: int = 288,
+    height: int = 46,
 ) -> Tuple[int, int]:
-    """Clamps floating capsule coordinates within visible desktop work area."""
+    """Clamps Dynamic Island coordinates within visible desktop work area."""
     max_x = max(0, screen_w - width)
     max_y = max(0, screen_h - height)
     return max(0, min(int(x), max_x)), max(0, min(int(y), max_y))
@@ -87,23 +80,43 @@ def compute_popup_position(
     screen_w: int,
     screen_h: int,
 ) -> Tuple[int, int]:
-    """Computes clean screen-clamped position for the command bar beside or below the pill."""
-    # Align right edge with pill if on right half, else left edge
-    if orb_x + orb_w // 2 > screen_w // 2:
-        px = orb_x + orb_w - popup_w
-    else:
-        px = orb_x
-    px = max(10, min(px, screen_w - popup_w - 10))
-
-    if orb_y + orb_h + 8 + popup_h <= screen_h - 48:
-        py = orb_y + orb_h + 8
-    else:
-        py = max(10, orb_y - popup_h - 8)
+    """Computes top-centered clamped coordinates when expanding the Dynamic Island."""
+    center_x = orb_x + orb_w // 2
+    px = max(12, min(center_x - popup_w // 2, screen_w - popup_w - 12))
+    py = max(8, min(orb_y, screen_h - popup_h - 48))
     return int(px), int(py)
 
 
+def select_best_pyaudio_input_index(devices: List[Dict[str, Any]]) -> Optional[int]:
+    """
+    Picks the best real hardware microphone index from PyAudio device metadata,
+    explicitly skipping virtual cables (AudioRelay/VB-Cable/Stereo Mix/Sound Mapper).
+    """
+    virtual_kw = ("virtual", "audiorelay", "vb-audio", "cable", "voicemeeter", "stereo mix", "pc speaker", "sound mapper", "primary sound")
+    preferred_kw = ("microphone array", "realtek", "headset", "usb", "internal")
+
+    real_candidates = []
+    for d in devices:
+        if int(d.get("maxInputChannels", 0) or 0) <= 0:
+            continue
+        name_low = str(d.get("name") or "").lower()
+        idx = int(d.get("index", -1))
+        if idx < 0:
+            continue
+        if any(vk in name_low for vk in virtual_kw):
+            continue
+        real_candidates.append((idx, name_low))
+
+    if not real_candidates:
+        return None
+    for idx, nlow in real_candidates:
+        if any(pk in nlow for pk in preferred_kw):
+            return idx
+    return real_candidates[0][0]
+
+
 def load_orb_state() -> Dict[str, int]:
-    """Loads saved desktop coordinates for the floating orb."""
+    """Loads saved desktop coordinates for the Dynamic Island."""
     if os.path.exists(ORB_STATE_FILE):
         try:
             with open(ORB_STATE_FILE, "r", encoding="utf-8") as f:
@@ -116,7 +129,7 @@ def load_orb_state() -> Dict[str, int]:
 
 
 def save_orb_state(x: int, y: int) -> None:
-    """Persists orb coordinates locally."""
+    """Persists Dynamic Island coordinates locally."""
     try:
         with open(ORB_STATE_FILE, "w", encoding="utf-8") as f:
             json.dump({"x": int(x), "y": int(y)}, f)
@@ -125,7 +138,7 @@ def save_orb_state(x: int, y: int) -> None:
 
 
 def send_orb_ipc_command(cmd: str = "TOGGLE", timeout: float = 0.35) -> bool:
-    """Signals an already-running floating orb instance via localhost TCP."""
+    """Signals an already-running Dynamic Island instance via localhost TCP."""
     try:
         with socket.create_connection(("127.0.0.1", ORB_IPC_PORT), timeout=timeout) as sock:
             sock.sendall((cmd.strip() + "\n").encode("utf-8"))
@@ -135,7 +148,7 @@ def send_orb_ipc_command(cmd: str = "TOGGLE", timeout: float = 0.35) -> bool:
 
 
 def _force_window_foreground(hwnd: int) -> None:
-    """Bypasses Windows focus lock so Alt+Space immediately focuses the orb command input."""
+    """Bypasses Windows focus lock so Alt+Space immediately focuses the Island input."""
     if not _user32 or not hwnd:
         return
     try:
@@ -153,22 +166,24 @@ def _force_window_foreground(hwnd: int) -> None:
         pass
 
 
-def _make_click_through(hwnd: int) -> None:
-    """Applies WS_EX_LAYERED | WS_EX_TRANSPARENT so desktop hint rings never block clicks."""
+def _apply_round_rgn_and_capture_excl(hwnd: int, width: int, height: int, radius: int) -> None:
+    """Sets rounded window silhouette and excludes Dynamic Island from desktop screenshots."""
     if sys.platform != "win32" or not _user32 or not hwnd:
         return
     try:
-        GWL_EXSTYLE = -20
-        WS_EX_LAYERED = 0x00080000
-        WS_EX_TRANSPARENT = 0x00000020
-        cur = _user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-        _user32.SetWindowLongW(hwnd, GWL_EXSTYLE, cur | WS_EX_LAYERED | WS_EX_TRANSPARENT)
+        _user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
     except Exception:
         pass
+    if _gdi32:
+        try:
+            hrgn = _gdi32.CreateRoundRectRgn(0, 0, int(width) + 1, int(height) + 1, int(radius), int(radius))
+            if hrgn:
+                _user32.SetWindowRgn(hwnd, hrgn, True)
+        except Exception:
+            pass
 
 
 def _http_json(method: str, path: str, payload: Optional[dict] = None, timeout: float = 25.0) -> Tuple[bool, Dict[str, Any]]:
-    """Performs lightweight JSON HTTP call against running KIRAHT Web HUD server."""
     url = f"{SERVER_URL}{path}"
     data_bytes = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(url, data=data_bytes, method=method.upper())
@@ -176,20 +191,18 @@ def _http_json(method: str, path: str, payload: Optional[dict] = None, timeout: 
         req.add_header("Content-Type", "application/json")
     try:
         with _NO_PROXY_OPENER.open(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            return True, json.loads(raw)
+            return True, json.loads(resp.read().decode("utf-8", errors="replace"))
     except Exception as e:
         return False, {"status": "error", "message": str(e)}
 
 
 def _upload_wav_for_transcription(wav_bytes: bytes, lang: str = "auto") -> Tuple[bool, str]:
-    """Uploads WAV bytes to /api/voice/transcribe using multipart/form-data."""
-    boundary = f"----KirahtOrbBoundary{uuid.uuid4().hex}"
+    boundary = f"----KirahtIslandBoundary{uuid.uuid4().hex}"
     parts = [
         f"--{boundary}\r\n"
         f'Content-Disposition: form-data; name="lang"\r\n\r\n{lang}\r\n'.encode("utf-8"),
         f"--{boundary}\r\n"
-        f'Content-Disposition: form-data; name="audio"; filename="orb_voice.wav"\r\n'
+        f'Content-Disposition: form-data; name="audio"; filename="island_voice.wav"\r\n'
         f"Content-Type: audio/wav\r\n\r\n".encode("utf-8") + wav_bytes + b"\r\n",
         f"--{boundary}--\r\n".encode("utf-8"),
     ]
@@ -206,457 +219,439 @@ def _upload_wav_for_transcription(wav_bytes: bytes, lang: str = "auto") -> Tuple
         return False, ""
 
 
-class FloatingOrbApp:
-    """Freefall-inspired always-visible floating KIRAHT Pill + Alt+Space Command Bar."""
+def _load_logo_data_uri() -> str:
+    try:
+        if os.path.exists(LOGO_PATH):
+            with open(LOGO_PATH, "rb") as f:
+                b64 = base64.b64encode(f.read()).decode("ascii")
+            return f"data:image/png;base64,{b64}"
+    except Exception:
+        pass
+    return ""
 
-    PILL_WIDTH = 204
-    PILL_HEIGHT = 54
-    POPUP_WIDTH = 460
-    POPUP_BASE_HEIGHT = 128
+
+def _build_island_html(logo_uri: str) -> str:
+    logo_tag = f'<img src="{logo_uri}" class="orb-logo" alt="K" />' if logo_uri else '<span class="orb-letter">K</span>'
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<style>
+  * {{ box-sizing: border-box; user-select: none; }}
+  html, body {{
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #040914;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    color: #ecf8ff;
+  }}
+  .island-shell {{
+    width: 100%; height: 100%;
+    background: radial-gradient(circle at top center, #0c2147 0%, #050c1d 72%, #030712 100%);
+    border: 1.5px solid rgba(0, 243, 255, 0.55);
+    border-radius: 26px;
+    display: flex; flex-direction: column;
+    overflow: hidden;
+  }}
+  /* IDLE BAR */
+  .idle-bar {{
+    height: 46px; min-height: 46px;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 12px; gap: 10px; cursor: pointer;
+    -webkit-app-region: drag;
+  }}
+  .brand-left {{
+    display: flex; align-items: center; gap: 9px; min-width: 0;
+  }}
+  .orb-ring {{
+    width: 30px; height: 30px; border-radius: 50%;
+    padding: 2px; background: linear-gradient(135deg, #00f3ff, #a855f7);
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 0 12px rgba(0, 243, 255, 0.55);
+    flex-shrink: 0;
+  }}
+  .orb-ring.listening {{
+    background: linear-gradient(135deg, #ff3366, #ff85a2);
+    box-shadow: 0 0 16px rgba(255, 51, 102, 0.85);
+    animation: pulse 0.9s ease-in-out infinite alternate;
+  }}
+  .orb-ring.thinking, .orb-ring.vision {{
+    background: linear-gradient(135deg, #fbbf24, #a855f7);
+    box-shadow: 0 0 16px rgba(168, 85, 247, 0.8);
+  }}
+  @keyframes pulse {{ from {{ transform: scale(0.95); }} to {{ transform: scale(1.08); }} }}
+  .orb-logo {{ width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }}
+  .orb-letter {{ font-weight: 900; color: #fff; font-size: 13px; }}
+  .brand-text {{ display: flex; flex-direction: column; min-width: 0; }}
+  .brand-title {{
+    font-size: 11.5px; font-weight: 800; letter-spacing: 0.9px; color: #fff;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }}
+  .brand-sub {{
+    font-size: 9.5px; font-weight: 600; color: #00f3ff; font-family: Consolas, monospace;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px;
+  }}
+  .idle-right {{
+    display: flex; align-items: center; gap: 6px; flex-shrink: 0;
+    -webkit-app-region: no-drag;
+  }}
+  .hotkey-chip {{
+    font-family: Consolas, monospace; font-size: 9.5px; font-weight: 700;
+    color: #93c5fd; background: rgba(0, 243, 255, 0.12);
+    border: 1px solid rgba(0, 243, 255, 0.3); border-radius: 999px;
+    padding: 3px 8px; cursor: pointer;
+  }}
+
+  /* EXPANDED DRAWER */
+  .drawer {{
+    display: none; flex: 1; flex-direction: column;
+    padding: 4px 14px 12px; gap: 9px; overflow: hidden;
+  }}
+  body.expanded .drawer {{ display: flex; }}
+  .top-actions {{
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    -webkit-app-region: no-drag;
+  }}
+  .context-pills {{
+    display: flex; align-items: center; gap: 6px; overflow: hidden; flex: 1;
+  }}
+  .ctx-pill {{
+    background: rgba(12, 29, 62, 0.9); border: 1px solid rgba(148, 163, 184, 0.25);
+    color: #cbd5e1; border-radius: 999px; padding: 5px 10px;
+    font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    max-width: 195px; overflow: hidden; text-overflow: ellipsis;
+    transition: all 0.15s ease;
+  }}
+  .ctx-pill.active {{
+    background: rgba(0, 243, 255, 0.18); border-color: #00f3ff; color: #00f3ff;
+  }}
+  .top-btns {{ display: flex; align-items: center; gap: 6px; flex-shrink: 0; }}
+  .mini-btn {{
+    background: rgba(12, 29, 62, 0.92); border: 1px solid rgba(0, 243, 255, 0.32);
+    color: #00f3ff; border-radius: 8px; padding: 5px 10px;
+    font-size: 11px; font-weight: 700; cursor: pointer; font-family: Consolas, monospace;
+  }}
+  .mini-btn:hover {{ background: rgba(0, 243, 255, 0.2); }}
+  .close-btn {{
+    background: rgba(30, 41, 59, 0.8); border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #94a3b8; border-radius: 8px; width: 32px; height: 28px;
+    font-weight: 700; cursor: pointer;
+  }}
+  .close-btn:hover {{ color: #ff5e7e; border-color: #ff5e7e; }}
+
+  /* SPACIOUS INPUT BAR (NO MISTOUCH) */
+  .input-row {{
+    display: flex; align-items: center; gap: 8px; -webkit-app-region: no-drag;
+  }}
+  .prompt-input {{
+    flex: 1; height: 42px; padding: 0 14px;
+    background: rgba(8, 22, 48, 0.95); border: 1px solid rgba(0, 243, 255, 0.42);
+    border-radius: 12px; color: #ffffff; font-size: 13.5px; outline: none;
+  }}
+  .prompt-input:focus {{ border-color: #00f3ff; box-shadow: 0 0 12px rgba(0, 243, 255, 0.28); }}
+  .act-btn {{
+    width: 48px; height: 42px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.15);
+    font-size: 16px; cursor: pointer; display: flex; align-items: center; justify-content: center;
+    transition: transform 0.12s ease, filter 0.12s ease; flex-shrink: 0;
+  }}
+  .act-btn:hover {{ transform: translateY(-1px); filter: brightness(1.18); }}
+  .btn-vision {{ background: #1e1344; border-color: rgba(192, 132, 252, 0.5); color: #e9d5ff; }}
+  .btn-mic {{ background: #0d254b; border-color: rgba(0, 243, 255, 0.45); color: #fff; }}
+  .btn-mic.recording {{ background: #e11d48; border-color: #ff85a2; }}
+  .btn-send {{ background: linear-gradient(135deg, #0077fe, #00f3ff); color: #040814; font-weight: 900; border: none; }}
+
+  /* REPLY BOX */
+  .reply-box {{
+    flex: 1; min-height: 0; background: rgba(3, 9, 22, 0.88);
+    border: 1px solid rgba(0, 243, 255, 0.2); border-radius: 14px;
+    padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
+    -webkit-app-region: no-drag;
+  }}
+  .reply-head {{
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-family: Consolas, monospace; font-size: 10.5px; color: #34d399; font-weight: 700;
+  }}
+  .reply-tools {{ display: flex; gap: 6px; }}
+  .tiny-tool {{
+    background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #cbd5e1; border-radius: 6px; padding: 2px 7px; font-size: 10.5px; cursor: pointer;
+  }}
+  .reply-text {{
+    flex: 1; overflow-y: auto; font-size: 12.5px; line-height: 1.48;
+    color: #e6f4ff; white-space: pre-wrap; user-select: text;
+  }}
+</style>
+</head>
+<body>
+<div class="island-shell">
+  <div class="idle-bar" id="idleBar">
+    <div class="brand-left">
+      <div class="orb-ring" id="orbRing">{logo_tag}</div>
+      <div class="brand-text">
+        <span class="brand-title">KIRAHT ISLAND</span>
+        <span class="brand-sub" id="statusSub">READY</span>
+      </div>
+    </div>
+    <div class="idle-right">
+      <button class="hotkey-chip" id="togglePillBtn" title="Toggle Dynamic Island (Alt+Space)">Alt+Space ▾</button>
+    </div>
+  </div>
+
+  <div class="drawer">
+    <div class="top-actions">
+      <div class="context-pills">
+        <button class="ctx-pill active" id="pillAuto" data-slot="auto">✨ Smart Auto</button>
+        <button class="ctx-pill" id="pillPrev" data-slot="prev">⏮️ Prev Screen</button>
+        <button class="ctx-pill" id="pillNow" data-slot="now">🖥️ Current</button>
+      </div>
+      <div class="top-btns">
+        <button class="mini-btn" id="engineBtn" title="Cycle AI Engine">AUTO</button>
+        <button class="mini-btn" id="hudBtn" title="Open Full Web HUD">HUD ↗</button>
+        <button class="close-btn" id="collapseBtn" title="Collapse (Esc)">✕</button>
+      </div>
+    </div>
+
+    <div class="input-row">
+      <input type="text" class="prompt-input" id="promptInput" placeholder="Ask about previous/current screen, open files, or give command..." />
+      <button class="act-btn btn-vision" id="visionBtn" title="See Screen (Freefall Vision + UIA)">👁️</button>
+      <button class="act-btn btn-mic" id="micBtn" title="Speak Command (Hardware Mic)">🎙️</button>
+      <button class="act-btn btn-send" id="sendBtn" title="Send Directive">➔</button>
+    </div>
+
+    <div class="reply-box">
+      <div class="reply-head">
+        <span id="replyMeta">READY • ROLLING SCREEN MEMORY ARMED</span>
+        <div class="reply-tools">
+          <button class="tiny-tool" id="speakReplyBtn" title="Speak aloud">🔊</button>
+          <button class="tiny-tool" id="copyReplyBtn" title="Copy reply">📋</button>
+        </div>
+      </div>
+      <div class="reply-text" id="replyText">Press Alt+Space anytime. Choose "Prev Screen" to inspect the app you were just looking at, or "Current" for live view.</div>
+    </div>
+  </div>
+</div>
+
+<script>
+let selectedSlot = 'auto';
+let lastReply = '';
+
+function setExpandedUI(exp) {{
+  document.body.classList.toggle('expanded', !!exp);
+  document.getElementById('togglePillBtn').textContent = exp ? 'Collapse ▴' : 'Alt+Space ▾';
+  if (exp) {{
+    setTimeout(() => document.getElementById('promptInput').focus(), 80);
+  }}
+}}
+
+function setStatusState(mode, subText) {{
+  const ring = document.getElementById('orbRing');
+  ring.className = 'orb-ring ' + (mode || '');
+  if (subText) document.getElementById('statusSub').textContent = subText;
+}}
+
+function updateContextSummary(frames) {{
+  if (!Array.isArray(frames)) return;
+  const nowF = frames.find(f => f.slot === 'now');
+  const prevF = frames.find(f => f.slot === 'prev');
+  const prevBtn = document.getElementById('pillPrev');
+  const nowBtn = document.getElementById('pillNow');
+  if (prevF) {{
+    prevBtn.textContent = '⏮️ Prev: ' + prevF.title.slice(0, 18);
+    prevBtn.title = prevF.title + ' (' + prevF.age_seconds + 's ago)';
+  }} else {{
+    prevBtn.textContent = '⏮️ Prev Screen';
+  }}
+  if (nowF) {{
+    nowBtn.textContent = '🖥️ Now: ' + nowF.title.slice(0, 18);
+    nowBtn.title = nowF.title + ' (' + nowF.age_seconds + 's ago)';
+    if (!document.body.classList.contains('expanded')) {{
+      document.getElementById('statusSub').textContent = nowF.title.slice(0, 22);
+    }}
+  }}
+}}
+
+function showResult(meta, text) {{
+  lastReply = text || '';
+  document.getElementById('replyMeta').textContent = meta || 'KIRAHT AI';
+  document.getElementById('replyText').textContent = text || 'Done.';
+}}
+
+document.getElementById('togglePillBtn').addEventListener('click', (e) => {{
+  e.stopPropagation();
+  window.pywebview.api.toggle_expand();
+}});
+document.getElementById('idleBar').addEventListener('dblclick', () => window.pywebview.api.open_hud());
+document.getElementById('collapseBtn').addEventListener('click', () => window.pywebview.api.set_expanded(false));
+document.getElementById('hudBtn').addEventListener('click', () => window.pywebview.api.open_hud());
+document.getElementById('engineBtn').addEventListener('click', () => window.pywebview.api.cycle_engine());
+
+document.querySelectorAll('.ctx-pill').forEach(btn => {{
+  btn.addEventListener('click', () => {{
+    selectedSlot = btn.dataset.slot || 'auto';
+    document.querySelectorAll('.ctx-pill').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+  }});
+}});
+
+function submitPrompt() {{
+  const inp = document.getElementById('promptInput');
+  const txt = inp.value.trim();
+  if (!txt) return;
+  inp.value = '';
+  setStatusState('thinking', 'THINKING...');
+  showResult('THINKING...', 'Processing directive...');
+  window.pywebview.api.ask_prompt(txt, selectedSlot);
+}}
+
+document.getElementById('sendBtn').addEventListener('click', submitPrompt);
+document.getElementById('promptInput').addEventListener('keydown', (e) => {{
+  if (e.key === 'Enter') submitPrompt();
+  if (e.key === 'Escape') window.pywebview.api.set_expanded(false);
+}});
+document.getElementById('visionBtn').addEventListener('click', () => {{
+  const inp = document.getElementById('promptInput');
+  const q = inp.value.trim();
+  if (q) inp.value = '';
+  setStatusState('vision', 'VISION...');
+  showResult('👁️ ANALYZING ' + selectedSlot.toUpperCase() + ' SCREEN...', 'Reading active window UIA & pixels...');
+  window.pywebview.api.see_screen(q, selectedSlot);
+}});
+document.getElementById('micBtn').addEventListener('click', () => {{
+  window.pywebview.api.toggle_voice(selectedSlot);
+}});
+document.getElementById('copyReplyBtn').addEventListener('click', () => {{
+  if (lastReply) window.pywebview.api.copy_text(lastReply);
+}});
+document.getElementById('speakReplyBtn').addEventListener('click', () => {{
+  if (lastReply) window.pywebview.api.speak_text(lastReply);
+}});
+</script>
+</body>
+</html>"""
+
+
+class _IslandBridgeAPI:
+    def __init__(self, app: "DynamicIslandApp"):
+        self.app = app
+
+    def toggle_expand(self) -> None:
+        self.app.set_expanded(not self.app.is_expanded)
+
+    def set_expanded(self, show: bool) -> None:
+        self.app.set_expanded(bool(show))
+
+    def open_hud(self) -> None:
+        self.app._open_full_hud()
+
+    def cycle_engine(self) -> None:
+        self.app._cycle_engine()
+
+    def ask_prompt(self, prompt: str, slot: str = "auto") -> None:
+        self.app._submit_prompt_async(prompt, slot=slot, from_voice=False)
+
+    def see_screen(self, prompt: str = "", slot: str = "auto") -> None:
+        self.app._trigger_screen_vision_async(prompt, slot=slot)
+
+    def toggle_voice(self, slot: str = "auto") -> None:
+        self.app._toggle_voice_capture(slot=slot)
+
+    def copy_text(self, txt: str) -> None:
+        try:
+            import tkinter as tk
+            r = tk.Tk()
+            r.withdraw()
+            r.clipboard_clear()
+            r.clipboard_append(txt)
+            r.update()
+            r.destroy()
+            self.app._eval_js("document.getElementById('replyMeta').textContent = '✓ COPIED TO CLIPBOARD';")
+        except Exception:
+            pass
+
+    def speak_text(self, txt: str) -> None:
+        threading.Thread(target=self.app._speak_reply, args=(txt,), daemon=True).start()
+
+
+class DynamicIslandApp:
+    """Top-center morphing Laptop Dynamic Island powered by pywebview + Win32 capture exclusion."""
+
+    IDLE_WIDTH = 288
+    IDLE_HEIGHT = 46
+    EXPANDED_WIDTH = 640
+    EXPANDED_HEIGHT = 380
 
     def __init__(self, start_expanded: bool = False):
-        self.root = tk.Tk()
-        self.root.title("KIRAHT Floating Pill")
-        self.root.overrideredirect(True)
-        self.root.attributes("-topmost", True)
-        self.root.configure(bg=BORDER_CYAN)
-
-        self.screen_w = self.root.winfo_screenwidth()
-        self.screen_h = self.root.winfo_screenheight()
-
-        saved = load_orb_state()
-        init_x = saved.get("x", self.screen_w - self.PILL_WIDTH - 24)
-        init_y = saved.get("y", 92)
-        self.orb_x, self.orb_y = clamp_orb_position(
-            init_x, init_y, self.screen_w, self.screen_h, self.PILL_WIDTH, self.PILL_HEIGHT
-        )
-        self.root.geometry(f"{self.PILL_WIDTH}x{self.PILL_HEIGHT}+{self.orb_x}+{self.orb_y}")
-
-        self.state_mode = "idle"
-        self.pulse_phase = 0.0
+        self.start_expanded = start_expanded
         self.is_expanded = False
         self.is_busy = False
         self.is_recording = False
         self._voice_stop_event = threading.Event()
-        self._drag_start: Optional[Tuple[int, int]] = None
-        self._orb_origin: Optional[Tuple[int, int]] = None
-        self._was_dragged = False
+        self._stop_all = threading.Event()
         self.current_engine = "auto"
         self.current_model = "gemini-3.1-flash-lite"
-        self.last_reply = ""
-        self._stop_all = threading.Event()
+        self.window = None
+        self.hwnd: int = 0
 
-        self._build_floating_pill()
-        self._build_command_popup()
-        self._build_context_menu()
-
-        self._start_ipc_server()
-        self._start_hotkey_listener()
-        self._sync_model_status_async()
-        self._animate_ring()
-        self._keep_above_taskbar()
-
-        if start_expanded:
-            self.root.after(150, lambda: self.set_expanded(True))
-
-    def _build_floating_pill(self) -> None:
-        self.pill_frame = tk.Frame(self.root, bg=BG_DARK, bd=0, padx=6, pady=4)
-        self.pill_frame.pack(fill="both", expand=True, padx=2, pady=2)
-
-        # Left glowing KIRAHT Logo Orb inside pill
-        self.canvas = tk.Canvas(
-            self.pill_frame,
-            width=42,
-            height=42,
-            bg=BG_DARK,
-            highlightthickness=0,
-            bd=0,
-            cursor="hand2",
-        )
-        self.canvas.pack(side="left", padx=(0, 6))
-
-        self.halo_outer = self.canvas.create_oval(
-            2, 2, 40, 40, outline=STATE_COLORS["idle"], width=2, fill="#040b1c"
-        )
-        self.halo_arc = self.canvas.create_arc(
-            1, 1, 41, 41, start=0, extent=115, style="arc", outline="#ffffff", width=1.8
-        )
-        self.logo_photo = self._load_circular_logo(32)
-        if self.logo_photo is not None:
-            self.canvas.create_image(21, 21, image=self.logo_photo)
+        if sys.platform == "win32" and _user32:
+            self.screen_w = int(_user32.GetSystemMetrics(0) or 1920)
+            self.screen_h = int(_user32.GetSystemMetrics(1) or 1200)
         else:
-            self.canvas.create_text(21, 21, text="K", fill="#00f3ff", font=("Segoe UI", 13, "bold"))
+            self.screen_w, self.screen_h = 1920, 1080
 
-        # Center Brand + Live State tag (also draggable)
-        info_col = tk.Frame(self.pill_frame, bg=BG_DARK, cursor="fleur")
-        info_col.pack(side="left", fill="y")
-        self.pill_title_lbl = tk.Label(
-            info_col, text="KIRAHT", bg=BG_DARK, fg=TEXT_PRIMARY, font=("Consolas", 9, "bold")
-        )
-        self.pill_title_lbl.pack(anchor="w", pady=(3, 0))
-        self.pill_state_lbl = tk.Label(
-            info_col, text="READY", bg=BG_DARK, fg=BORDER_CYAN, font=("Consolas", 8, "bold")
-        )
-        self.pill_state_lbl.pack(anchor="w")
+        self.idle_x = max(12, (self.screen_w - self.IDLE_WIDTH) // 2)
+        self.idle_y = 8
 
-        # Right Quick Action Mini-Buttons (Freefall Vision, Mic, Expand)
-        btns_wrap = tk.Frame(self.pill_frame, bg=BG_DARK)
-        btns_wrap.pack(side="right", padx=(4, 0))
-
-        self.pill_vision_btn = tk.Button(
-            btns_wrap, text="👁️", bg=BG_CARD, fg="#d8b4fe",
-            activebackground="#231245", activeforeground="#ffffff",
-            relief="flat", bd=0, font=("Segoe UI", 9), width=2, pady=2,
-            cursor="hand2", command=self._trigger_screen_vision_click
-        )
-        self.pill_vision_btn.pack(side="left", padx=1)
-
-        self.pill_mic_btn = tk.Button(
-            btns_wrap, text="🎙️", bg=BG_CARD, fg="#00f3ff",
-            activebackground="#2d0f28", activeforeground="#ff5e8a",
-            relief="flat", bd=0, font=("Segoe UI", 9), width=2, pady=2,
-            cursor="hand2", command=self._start_voice_from_menu
-        )
-        self.pill_mic_btn.pack(side="left", padx=1)
-
-        self.pill_expand_btn = tk.Button(
-            btns_wrap, text="⌘", bg=BG_CARD, fg=TEXT_PRIMARY,
-            activebackground="#0e2954", activeforeground="#00f3ff",
-            relief="flat", bd=0, font=("Consolas", 9, "bold"), width=2, pady=2,
-            cursor="hand2", command=lambda: self.set_expanded(not self.is_expanded)
-        )
-        self.pill_expand_btn.pack(side="left", padx=1)
-
-        for widget in (self.canvas, self.pill_frame, info_col, self.pill_title_lbl, self.pill_state_lbl):
-            widget.bind("<ButtonPress-1>", self._on_press)
-            widget.bind("<B1-Motion>", self._on_drag)
-            widget.bind("<ButtonRelease-1>", self._on_release)
-            widget.bind("<Double-Button-1>", self._on_double_click)
-            widget.bind("<Button-3>", self._on_right_click)
-
-    def _load_circular_logo(self, target_size: int) -> Optional[ImageTk.PhotoImage]:
-        try:
-            if not os.path.exists(LOGO_PATH):
-                return None
-            img = Image.open(LOGO_PATH).convert("RGBA")
-            img = img.resize((target_size, target_size), Image.Resampling.LANCZOS)
-            mask = Image.new("L", (target_size, target_size), 0)
-            draw = ImageDraw.Draw(mask)
-            draw.ellipse((0, 0, target_size - 1, target_size - 1), fill=255)
-            circle = Image.new("RGBA", (target_size, target_size), (4, 10, 24, 255))
-            circle.paste(img, (0, 0), mask)
-            return ImageTk.PhotoImage(circle)
-        except Exception:
-            return None
-
-    def _build_command_popup(self) -> None:
-        self.popup = tk.Toplevel(self.root)
-        self.popup.withdraw()
-        self.popup.overrideredirect(True)
-        self.popup.attributes("-topmost", True)
-        self.popup.configure(bg=BORDER_CYAN)
-
-        inner = tk.Frame(self.popup, bg=BG_DARK, bd=0, padx=10, pady=8)
-        inner.pack(fill="both", expand=True, padx=1, pady=1)
-
-        # Header row
-        header = tk.Frame(inner, bg=BG_DARK)
-        header.pack(fill="x", pady=(0, 6))
-
-        tk.Label(
-            header, text="⚡ KIRAHT FLOATING COMMAND",
-            bg=BG_DARK, fg=BORDER_CYAN, font=("Consolas", 10, "bold")
-        ).pack(side="left")
-
-        self.engine_btn = tk.Button(
-            header, text="AUTO • gemini-3.1-flash-lite",
-            bg=BG_CARD, fg="#8ff8ff", activebackground="#0e2954",
-            activeforeground="#ffffff", relief="flat", bd=0,
-            font=("Consolas", 8, "bold"), padx=6, pady=2, cursor="hand2",
-            command=self._cycle_engine
-        )
-        self.engine_btn.pack(side="left", padx=(6, 4))
-
-        tk.Button(
-            header, text="✕", bg=BG_DARK, fg=TEXT_MUTED,
-            activebackground="#3b0d1e", activeforeground="#ff5e7e",
-            relief="flat", bd=0, font=("Segoe UI", 9, "bold"),
-            cursor="hand2", command=lambda: self.set_expanded(False)
-        ).pack(side="right")
-
-        tk.Button(
-            header, text="HUD ↗", bg=BG_CARD, fg=BORDER_CYAN,
-            activebackground="#0e2954", activeforeground="#ffffff",
-            relief="flat", bd=0, font=("Consolas", 8, "bold"),
-            padx=6, pady=2, cursor="hand2", command=self._open_full_hud
-        ).pack(side="right", padx=(0, 4))
-
-        # Input row
-        input_row = tk.Frame(inner, bg=BG_DARK)
-        input_row.pack(fill="x")
-
-        self.prompt_var = tk.StringVar()
-        self.entry = tk.Entry(
-            input_row, textvariable=self.prompt_var,
-            bg=BG_CARD, fg=TEXT_PRIMARY, insertbackground=BORDER_CYAN,
-            relief="flat", bd=6, font=("Segoe UI", 10)
-        )
-        self.entry.pack(side="left", fill="x", expand=True)
-        self.entry.bind("<Return>", lambda _e: self._submit_prompt())
-        self.entry.bind("<Escape>", lambda _e: self.set_expanded(False))
-
-        self.vision_btn = tk.Button(
-            input_row, text="👁️", bg="#1a1236", fg="#d8b4fe",
-            activebackground="#2f1f5e", activeforeground="#ffffff",
-            relief="flat", bd=0, font=("Segoe UI", 11),
-            width=3, padx=3, pady=4, cursor="hand2",
-            command=self._trigger_screen_vision_click
-        )
-        self.vision_btn.pack(side="left", padx=(5, 3))
-
-        self.mic_btn = tk.Button(
-            input_row, text="🎙️", bg="#0d2244", fg="#ffffff",
-            activebackground="#2d0f28", activeforeground="#ff5e8a",
-            relief="flat", bd=0, font=("Segoe UI", 11),
-            width=3, padx=3, pady=4, cursor="hand2",
-            command=self._toggle_voice_capture
-        )
-        self.mic_btn.pack(side="left", padx=(0, 3))
-
-        self.send_btn = tk.Button(
-            input_row, text="➔", bg=BORDER_CYAN, fg="#040814",
-            activebackground="#5ef9ff", activeforeground="#040814",
-            relief="flat", bd=0, font=("Segoe UI", 11, "bold"),
-            width=3, padx=3, pady=4, cursor="hand2",
-            command=self._submit_prompt
-        )
-        self.send_btn.pack(side="left")
-
-        # Reply container
-        self.reply_frame = tk.Frame(inner, bg="#040b18", pady=6, padx=8)
-        self.reply_header = tk.Frame(self.reply_frame, bg="#040b18")
-        self.reply_header.pack(fill="x", pady=(0, 3))
-        self.reply_meta_lbl = tk.Label(
-            self.reply_header, text="KIRAHT AI", bg="#040b18",
-            fg="#34d399", font=("Consolas", 8, "bold")
-        )
-        self.reply_meta_lbl.pack(side="left")
-
-        tk.Button(
-            self.reply_header, text="📋", bg="#040b18", fg=TEXT_MUTED,
-            activebackground=BG_CARD, activeforeground=BORDER_CYAN,
-            relief="flat", bd=0, font=("Segoe UI", 8), cursor="hand2",
-            command=self._copy_last_reply
-        ).pack(side="right")
-
-        self.reply_lbl = tk.Label(
-            self.reply_frame, text="", bg="#040b18", fg=TEXT_PRIMARY,
-            font=("Segoe UI", 9), justify="left", anchor="w", wraplength=420
-        )
-        self.reply_lbl.pack(fill="x")
-
-        tk.Label(
-            inner, text="Alt+Space: Toggle  •  👁️: See Screen (Freefall Vision)  •  Drag Pill: Move",
-            bg=BG_DARK, fg=TEXT_MUTED, font=("Consolas", 8)
-        ).pack(fill="x", pady=(5, 0))
-
-    def _build_context_menu(self) -> None:
-        self.menu = tk.Menu(
-            self.root, tearoff=0, bg=BG_DARK, fg=TEXT_PRIMARY,
-            activebackground="#0e2a54", activeforeground=BORDER_CYAN
-        )
-        self.menu.add_command(label="⚡ Command Bar (Alt+Space)", command=lambda: self.set_expanded(not self.is_expanded))
-        self.menu.add_command(label="👁️ See Screen (Freefall Vision)", command=self._trigger_screen_vision_click)
-        self.menu.add_command(label="🎙️ Voice Command", command=self._start_voice_from_menu)
-        self.menu.add_command(label="🌐 Open Full Web HUD", command=self._open_full_hud)
-        self.menu.add_separator()
-        self.menu.add_command(label="🔄 Cycle AI Engine", command=self._cycle_engine)
-        self.menu.add_command(label="👁️ Hide Pill (Alt+Space restores)", command=self._hide_orb_temporarily)
-        self.menu.add_separator()
-        self.menu.add_command(label="✖ Quit Floating Pill", command=self.shutdown)
-
-    def _keep_above_taskbar(self) -> None:
-        if self._stop_all.is_set():
+    def _eval_js(self, script: str) -> None:
+        if self.window is None:
             return
         try:
-            self.root.lift()
-            if self.is_expanded:
-                self.popup.lift()
+            self.window.evaluate_js(script)
         except Exception:
             pass
-        self.root.after(2500, self._keep_above_taskbar)
 
-    def _on_press(self, event) -> None:
-        self._drag_start = (event.x_root, event.y_root)
-        self._orb_origin = (self.orb_x, self.orb_y)
-        self._was_dragged = False
-
-    def _on_drag(self, event) -> None:
-        if not self._drag_start or not self._orb_origin:
-            return
-        dx = event.x_root - self._drag_start[0]
-        dy = event.y_root - self._drag_start[1]
-        if abs(dx) > 5 or abs(dy) > 5:
-            self._was_dragged = True
-        nx, ny = clamp_orb_position(
-            self._orb_origin[0] + dx, self._orb_origin[1] + dy,
-            self.screen_w, self.screen_h, self.PILL_WIDTH, self.PILL_HEIGHT
-        )
-        self.orb_x, self.orb_y = nx, ny
-        self.root.geometry(f"{self.PILL_WIDTH}x{self.PILL_HEIGHT}+{nx}+{ny}")
-        if self.is_expanded:
-            self._reposition_popup()
-
-    def _on_release(self, _event) -> None:
-        if self._was_dragged:
-            save_orb_state(self.orb_x, self.orb_y)
-        else:
-            self.set_expanded(not self.is_expanded)
-        self._drag_start = None
-        self._orb_origin = None
-
-    def _on_double_click(self, _event) -> None:
-        self._open_full_hud()
-
-    def _on_right_click(self, event) -> None:
-        try:
-            self.menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            self.menu.grab_release()
-
-    def _hide_orb_temporarily(self) -> None:
-        self.set_expanded(False)
-        self.root.withdraw()
-
-    def _reposition_popup(self) -> None:
-        self.popup.update_idletasks()
-        cur_h = max(self.POPUP_BASE_HEIGHT, self.popup.winfo_reqheight())
-        px, py = compute_popup_position(
-            self.orb_x, self.orb_y, self.PILL_WIDTH, self.PILL_HEIGHT,
-            self.POPUP_WIDTH, cur_h, self.screen_w, self.screen_h
-        )
-        self.popup.geometry(f"{self.POPUP_WIDTH}x{cur_h}+{px}+{py}")
+    def _resolve_hwnd(self) -> int:
+        if not self.hwnd and sys.platform == "win32" and _user32:
+            self.hwnd = int(_user32.FindWindowW(None, "KIRAHT Dynamic Island") or 0)
+        return self.hwnd
 
     def set_expanded(self, show: bool) -> None:
-        self.root.deiconify()
         self.is_expanded = bool(show)
-        if self.is_expanded:
-            self._sync_model_status_async()
-            self._reposition_popup()
-            self.popup.deiconify()
-            self.popup.lift()
-            try:
-                _force_window_foreground(self.popup.winfo_id())
-            except Exception:
-                pass
-            self.entry.focus_force()
-            self.entry.icursor("end")
-        else:
-            self.popup.withdraw()
-
-    def set_state(self, mode: str) -> None:
-        if mode in STATE_COLORS:
-            self.state_mode = mode
-            labels = {
-                "idle": "READY",
-                "listening": "LISTENING",
-                "thinking": "THINKING",
-                "vision": "VISION",
-                "done": "DONE",
-                "error": "ERROR",
-            }
-            try:
-                self.pill_state_lbl.config(text=labels.get(mode, "READY"), fg=STATE_COLORS[mode])
-            except Exception:
-                pass
-
-    def _animate_ring(self) -> None:
-        if self._stop_all.is_set():
+        if self.window is None:
             return
-        self.pulse_phase = (self.pulse_phase + (16 if self.state_mode in ("listening", "thinking", "vision") else 6)) % 360
-        color = STATE_COLORS.get(self.state_mode, "#00f3ff")
-        self.canvas.itemconfig(self.halo_outer, outline=color)
-        self.canvas.itemconfig(self.halo_arc, start=self.pulse_phase, outline="#ffffff" if self.state_mode != "idle" else color)
-        self.root.after(45, self._animate_ring)
-
-    def show_target_highlight(self, x: int, y: int, label: str = "TARGET") -> None:
-        """Displays a brief Freefall-style click-through target ring on desktop coordinates."""
+        w = self.EXPANDED_WIDTH if self.is_expanded else self.IDLE_WIDTH
+        h = self.EXPANDED_HEIGHT if self.is_expanded else self.IDLE_HEIGHT
+        r = 32 if self.is_expanded else 46
+        x = max(12, (self.screen_w - w) // 2)
+        y = 8
         try:
-            size = 96
-            ring = tk.Toplevel(self.root)
-            ring.overrideredirect(True)
-            ring.attributes("-topmost", True)
-            ring.configure(bg=TRANSPARENT_KEY)
-            if sys.platform == "win32":
-                ring.attributes("-transparentcolor", TRANSPARENT_KEY)
-            rx = max(0, min(int(x) - size // 2, self.screen_w - size))
-            ry = max(0, min(int(y) - size // 2, self.screen_h - size))
-            ring.geometry(f"{size}x{size}+{rx}+{ry}")
-            ring.update_idletasks()
-            _make_click_through(ring.winfo_id())
-
-            c = tk.Canvas(ring, width=size, height=size, bg=TRANSPARENT_KEY, highlightthickness=0, bd=0)
-            c.pack(fill="both", expand=True)
-            c.create_oval(10, 10, size - 10, size - 10, outline="#00f3ff", width=3)
-            c.create_oval(24, 24, size - 24, size - 24, outline="#ff3366", width=2)
-            c.create_line(size // 2, 2, size // 2, 20, fill="#00f3ff", width=2)
-            c.create_line(size // 2, size - 20, size // 2, size - 2, fill="#00f3ff", width=2)
-            c.create_text(size // 2, size - 8, text=label[:16], fill="#00f3ff", font=("Consolas", 8, "bold"))
-            ring.after(1600, ring.destroy)
+            self.window.show()
+            self.window.resize(w, h)
+            self.window.move(x, y)
+            hwnd = self._resolve_hwnd()
+            if hwnd:
+                _apply_round_rgn_and_capture_excl(hwnd, w, h, r)
+                if self.is_expanded:
+                    _force_window_foreground(hwnd)
+            self._eval_js(f"setExpandedUI({'true' if self.is_expanded else 'false'});")
+            if self.is_expanded:
+                self._refresh_context_pills_async()
+                self._sync_model_status_async()
         except Exception:
             pass
 
-    def _trigger_screen_vision_click(self) -> None:
-        if self.is_busy:
-            return
-        user_q = self.prompt_var.get().strip() if hasattr(self, "prompt_var") else ""
-        prompt = user_q or "Describe what is currently visible on my screen and highlight any errors or next steps."
-        if user_q:
-            self.prompt_var.set("")
-        self.is_busy = True
-        self.set_state("vision")
-        self.set_expanded(True)
-        self.reply_meta_lbl.config(text="👁️ ANALYZING SCREEN...", fg="#d8b4fe")
-        self.reply_lbl.config(text="Capturing active screen & running vision...")
-        self.reply_frame.pack(fill="x", pady=(7, 0))
-        self._reposition_popup()
-
-        # Briefly hide popup during screenshot so KIRAHT sees the user's app underneath cleanly
-        self.popup.withdraw()
-        self.root.withdraw()
-
+    def _refresh_context_pills_async(self) -> None:
         def _worker():
-            time.sleep(0.18)
-            ok, res = _http_json(
-                "POST",
-                "/api/vision/screen",
-                {"prompt": prompt, "execute_action": any(k in prompt.lower() for k in ("click", "tap", "scroll"))},
-                timeout=35.0,
-            )
-            if not ok or not res.get("reply"):
+            frames = []
+            ok, data = _http_json("GET", "/api/vision/context", timeout=1.8)
+            if ok and isinstance(data.get("frames"), list):
+                frames = data["frames"]
+            else:
                 try:
-                    from core import analyze_screen_with_vision
-                    res = analyze_screen_with_vision(prompt, execute_action=any(k in prompt.lower() for k in ("click", "tap", "scroll")))
-                except Exception as exc:
-                    res = {"reply": f"Vision error: {exc}"}
-
-            reply_text = str(res.get("reply") or "Screen checked, Sir.").strip()
-            coords = res.get("coords")
-
-            def _restore():
-                self.is_busy = False
-                self.last_reply = reply_text
-                self.root.deiconify()
-                self.set_state("done")
-                self.reply_meta_lbl.config(text="👁️ FREEFALL VISION", fg="#d8b4fe")
-                self.reply_lbl.config(text=reply_text[:520] + ("..." if len(reply_text) > 520 else ""))
-                self.reply_frame.pack(fill="x", pady=(7, 0))
-                self.set_expanded(True)
-                if isinstance(coords, list) and len(coords) == 2:
-                    self.show_target_highlight(coords[0], coords[1], "VISION TARGET")
-                self.root.after(2000, lambda: self.set_state("idle"))
-
-            self.root.after(0, _restore)
+                    from screen_brain import get_screen_watcher
+                    frames = get_screen_watcher().get_frames_summary()
+                except Exception:
+                    frames = []
+            js_frames = json.dumps(frames)
+            self._eval_js(f"updateContextSummary({js_frames});")
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -672,11 +667,10 @@ class FloatingOrbApp:
                     ok = False
             if ok and isinstance(data, dict):
                 eng = str(data.get("engine") or "auto").lower()
-                mdl = str(data.get("active_model") or "qwen2.5:3b")
                 self.current_engine = eng
-                self.current_model = mdl
+                self.current_model = str(data.get("active_model") or "qwen2.5:3b")
                 tag = "LOCAL" if eng == "ollama" else ("CLOUD" if eng == "gemini" else "AUTO")
-                self.root.after(0, lambda: self.engine_btn.config(text=f"{tag} • {mdl}"))
+                self._eval_js(f"document.getElementById('engineBtn').textContent = {json.dumps(tag)};")
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -699,7 +693,7 @@ class FloatingOrbApp:
                 except Exception:
                     self.current_engine = nxt
             tag = "LOCAL" if self.current_engine == "ollama" else ("CLOUD" if self.current_engine == "gemini" else "AUTO")
-            self.root.after(0, lambda: self.engine_btn.config(text=f"{tag} • {self.current_model}"))
+            self._eval_js(f"document.getElementById('engineBtn').textContent = {json.dumps(tag)};")
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -710,33 +704,55 @@ class FloatingOrbApp:
         except Exception:
             webbrowser.open(SERVER_URL)
 
-    def _copy_last_reply(self) -> None:
-        if not self.last_reply:
-            return
-        try:
-            self.root.clipboard_clear()
-            self.root.clipboard_append(self.last_reply)
-            self.reply_meta_lbl.config(text="✓ COPIED TO CLIPBOARD")
-            self.root.after(1400, lambda: self.reply_meta_lbl.config(text="KIRAHT AI"))
-        except Exception:
-            pass
-
-    def _submit_prompt(self, from_voice: bool = False) -> None:
-        prompt = self.prompt_var.get().strip()
-        if not prompt or self.is_busy:
+    def _trigger_screen_vision_async(self, prompt: str = "", slot: str = "auto") -> None:
+        if self.is_busy:
             return
         self.is_busy = True
-        self.prompt_var.set("")
-        self.set_state("thinking")
-        self.send_btn.config(state="disabled")
-        self.reply_meta_lbl.config(text="THINKING...", fg="#fbbf24")
-        self.reply_lbl.config(text="Processing directive...")
-        self.reply_frame.pack(fill="x", pady=(7, 0))
-        self._reposition_popup()
+        q = (prompt or "").strip() or "Diagnose what is visible on this screen: explain key context, any errors, and exact next actions."
+
+        def _worker():
+            # Notice: NO withdraw/hiding needed — WDA_EXCLUDEFROMCAPTURE already keeps Island out of captures!
+            ok, res = _http_json(
+                "POST",
+                "/api/vision/screen",
+                {"prompt": q, "frame_pref": slot, "execute_action": any(k in q.lower() for k in ("click", "tap", "scroll"))},
+                timeout=35.0,
+            )
+            if not ok or not res.get("reply"):
+                try:
+                    from core import analyze_screen_with_vision
+                    res = analyze_screen_with_vision(
+                        q,
+                        execute_action=any(k in q.lower() for k in ("click", "tap", "scroll")),
+                        frame_pref=slot,
+                    )
+                except Exception as exc:
+                    res = {"reply": f"Vision error: {exc}", "frame_label": slot.upper()}
+
+            reply = str(res.get("reply") or "Screen analyzed, Sir.").strip()
+            meta = f"👁️ {res.get('frame_label') or slot.upper()}"
+            self.is_busy = False
+            self._eval_js(f"setStatusState('done', 'VISION READY'); showResult({json.dumps(meta)}, {json.dumps(reply)});")
+            self._refresh_context_pills_async()
+            threading.Timer(2.0, lambda: self._eval_js("setStatusState('', 'READY');")).start()
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _submit_prompt_async(self, prompt: str, slot: str = "auto", from_voice: bool = False) -> None:
+        clean = (prompt or "").strip()
+        if not clean or self.is_busy:
+            return
+        # If user asks about screen / previous screen from Island, route with frame slot
+        low = clean.lower()
+        if slot in ("prev", "now") and any(w in low for w in ("screen", "window", "error", "this", "what", "explain", "enna")):
+            self._trigger_screen_vision_async(clean, slot=slot)
+            return
+
+        self.is_busy = True
 
         def _worker():
             reply_text = ""
-            ok, res = _http_json("POST", "/api/orb/ask", {"message": prompt}, timeout=45.0)
+            ok, res = _http_json("POST", "/api/orb/ask", {"message": clean}, timeout=45.0)
             if ok and res.get("status") == "success":
                 reply_text = str(res.get("reply") or "").strip()
             else:
@@ -745,7 +761,7 @@ class FloatingOrbApp:
 
                     async def _run_local():
                         txt = ""
-                        async for ev in process_user_message_stream(prompt):
+                        async for ev in process_user_message_stream(clean):
                             if ev.get("type") == "chunk":
                                 txt += str(ev.get("text") or "")
                             elif ev.get("type") == "done" and ev.get("full_text"):
@@ -759,24 +775,15 @@ class FloatingOrbApp:
             if not reply_text:
                 reply_text = "Done, Sir."
 
-            def _finish():
-                self.is_busy = False
-                self.last_reply = reply_text
-                self.send_btn.config(state="normal")
-                self.set_state("done")
-                self.reply_meta_lbl.config(text="KIRAHT AI", fg="#34d399")
-                self.reply_lbl.config(text=reply_text[:520] + ("..." if len(reply_text) > 520 else ""))
-                self.reply_frame.pack(fill="x", pady=(7, 0))
-                self._reposition_popup()
-                self.root.after(1800, lambda: self.set_state("idle"))
-
-            self.root.after(0, _finish)
+            self.is_busy = False
+            self._eval_js(f"setStatusState('done', 'READY'); showResult('KIRAHT AI', {json.dumps(reply_text)});")
+            threading.Timer(1.8, lambda: self._eval_js("setStatusState('', 'READY');")).start()
             if from_voice:
-                self._speak_reply_async(reply_text)
+                self._speak_reply(reply_text)
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _speak_reply_async(self, text: str) -> None:
+    def _speak_reply(self, text: str) -> None:
         ok, _ = _http_json("POST", "/api/voice/speak", {"text": text[:400]}, timeout=4.0)
         if not ok:
             try:
@@ -789,12 +796,7 @@ class FloatingOrbApp:
             except Exception:
                 pass
 
-    def _start_voice_from_menu(self) -> None:
-        self.set_expanded(True)
-        if not self.is_recording:
-            self.root.after(120, self._toggle_voice_capture)
-
-    def _toggle_voice_capture(self) -> None:
+    def _toggle_voice_capture(self, slot: str = "auto") -> None:
         if self.is_recording:
             self._voice_stop_event.set()
             return
@@ -802,49 +804,76 @@ class FloatingOrbApp:
             return
         self.is_recording = True
         self._voice_stop_event.clear()
-        self.set_state("listening")
-        self.mic_btn.config(bg="#ff3366", text="⏹️")
-        self.reply_meta_lbl.config(text="LISTENING (SPEAK NOW)...", fg="#ff5e8a")
-        self.reply_lbl.config(text="Click ⏹️ or pause speaking to transcribe...")
-        self.reply_frame.pack(fill="x", pady=(7, 0))
-        self._reposition_popup()
+        self._eval_js(
+            "document.getElementById('micBtn').classList.add('recording');"
+            "setStatusState('listening', 'LISTENING...');"
+            "showResult('🎙️ LISTENING...', 'Speak clearly into your microphone (click 🎙️ again to stop early)...');"
+        )
+        threading.Thread(target=self._record_and_transcribe_worker, args=(slot,), daemon=True).start()
 
-        threading.Thread(target=self._record_and_transcribe_worker, daemon=True).start()
-
-    def _record_and_transcribe_worker(self) -> None:
+    def _record_and_transcribe_worker(self, slot: str = "auto") -> None:
         wav_bytes = b""
+        err_msg = ""
         try:
             import pyaudio
-            import struct
             rate = 16000
             chunk = 1024
             pa = pyaudio.PyAudio()
-            stream = pa.open(format=pyaudio.paInt16, channels=1, rate=rate, input=True, frames_per_buffer=chunk)
+            devs = []
+            for i in range(pa.get_device_count()):
+                info = dict(pa.get_device_info_by_index(i))
+                info["index"] = i
+                devs.append(info)
+            best_idx = select_best_pyaudio_input_index(devs)
+
+            open_kwargs: Dict[str, Any] = {
+                "format": pyaudio.paInt16,
+                "channels": 1,
+                "rate": rate,
+                "input": True,
+                "frames_per_buffer": chunk,
+            }
+            if best_idx is not None:
+                open_kwargs["input_device_index"] = best_idx
+
+            stream = pa.open(**open_kwargs)
             frames = []
-            max_chunks = int(rate / chunk * 7)
+            max_chunks = int(rate / chunk * 7.5)
+            ambient_samples = []
             heard_voice = False
             silent_chunks = 0
+            peak_rms = 0.0
             try:
-                for _ in range(max_chunks):
+                for idx in range(max_chunks):
                     if self._voice_stop_event.is_set() or self._stop_all.is_set():
                         break
                     data = stream.read(chunk, exception_on_overflow=False)
+                    # Discard first 2 hardware warmup chunks
+                    if idx < 2:
+                        continue
                     frames.append(data)
                     samples = struct.unpack(f"<{len(data) // 2}h", data)
                     rms = math.sqrt(sum(s * s for s in samples) / max(1, len(samples)))
-                    if rms > 420:
+                    if rms > peak_rms:
+                        peak_rms = rms
+                    if idx < 6:
+                        ambient_samples.append(rms)
+                        continue
+                    ambient = max(120.0, sum(ambient_samples) / max(1, len(ambient_samples)))
+                    speech_thresh = max(240.0, ambient * 2.1)
+                    if rms > speech_thresh:
                         heard_voice = True
                         silent_chunks = 0
                     elif heard_voice:
                         silent_chunks += 1
-                        if silent_chunks > int(rate / chunk * 1.15):
+                        if silent_chunks > int(rate / chunk * 1.25):
                             break
             finally:
                 stream.stop_stream()
                 stream.close()
                 pa.terminate()
 
-            if frames:
+            if frames and peak_rms > 60.0:
                 buf = io.BytesIO()
                 with wave.open(buf, "wb") as wf:
                     wf.setnchannels(1)
@@ -852,19 +881,19 @@ class FloatingOrbApp:
                     wf.setframerate(rate)
                     wf.writeframes(b"".join(frames))
                 wav_bytes = buf.getvalue()
-        except Exception as err:
-            self.root.after(0, lambda e=err: self.reply_lbl.config(text=f"Mic error: {e}"))
+        except Exception as exc:
+            err_msg = str(exc)
 
-        self.root.after(0, lambda: self.mic_btn.config(bg="#0d2244", text="🎙️"))
         self.is_recording = False
+        self._eval_js("document.getElementById('micBtn').classList.remove('recording');")
 
         if not wav_bytes:
-            self.root.after(0, lambda: self.set_state("idle"))
+            self._eval_js(
+                f"setStatusState('', 'READY'); showResult('NO AUDIO', {json.dumps(err_msg or 'No microphone signal detected. Try speaking closer.')});"
+            )
             return
 
-        self.root.after(0, lambda: self.set_state("thinking"))
-        self.root.after(0, lambda: self.reply_meta_lbl.config(text="TRANSCRIBING...", fg="#fbbf24"))
-
+        self._eval_js("setStatusState('thinking', 'TRANSCRIBING...'); showResult('TRANSCRIBING...', 'Recognizing English / Tamil speech...');")
         ok, text = _upload_wav_for_transcription(wav_bytes, lang="auto")
         if not ok or not text:
             try:
@@ -873,21 +902,14 @@ class FloatingOrbApp:
                 with sr.AudioFile(io.BytesIO(wav_bytes)) as src:
                     audio_data = rec.record(src)
                 text = rec.recognize_google(audio_data, language="en-IN")
-                ok = bool(text)
             except Exception:
                 text = ""
 
         if text:
-            def _dispatch():
-                self.prompt_var.set(text)
-                self._submit_prompt(from_voice=True)
-            self.root.after(0, _dispatch)
+            self._eval_js(f"document.getElementById('promptInput').value = {json.dumps(text)};")
+            self._submit_prompt_async(text, slot=slot, from_voice=True)
         else:
-            def _no_speech():
-                self.set_state("idle")
-                self.reply_meta_lbl.config(text="NO SPEECH DETECTED", fg=TEXT_MUTED)
-                self.reply_lbl.config(text="Try speaking closer to the mic or type your directive.")
-            self.root.after(0, _no_speech)
+            self._eval_js("setStatusState('', 'READY'); showResult('DID NOT CATCH THAT', 'No clear speech transcribed — please try again.');")
 
     def _start_ipc_server(self) -> None:
         def _ipc_worker():
@@ -903,23 +925,13 @@ class FloatingOrbApp:
                     except socket.timeout:
                         continue
                     with conn:
-                        cmd_raw = conn.recv(256).decode("utf-8", errors="ignore").strip()
-                        cmd_upper = cmd_raw.upper()
-                        if cmd_upper == "TOGGLE":
-                            self.root.after(0, lambda: self.set_expanded(not self.is_expanded))
-                        elif cmd_upper in ("SHOW", "FOCUS"):
-                            self.root.after(0, lambda: self.set_expanded(True))
-                        elif cmd_upper == "HIDE":
-                            self.root.after(0, lambda: self.set_expanded(False))
-                        elif cmd_upper.startswith("HIGHLIGHT "):
-                            parts = cmd_raw.split(None, 3)
-                            if len(parts) >= 3:
-                                try:
-                                    hx, hy = int(parts[1]), int(parts[2])
-                                    lbl = parts[3] if len(parts) > 3 else "TARGET"
-                                    self.root.after(0, lambda x=hx, y=hy, lb=lbl: self.show_target_highlight(x, y, lb))
-                                except ValueError:
-                                    pass
+                        cmd_raw = conn.recv(256).decode("utf-8", errors="ignore").strip().upper()
+                        if cmd_raw == "TOGGLE":
+                            self.set_expanded(not self.is_expanded)
+                        elif cmd_raw in ("SHOW", "FOCUS"):
+                            self.set_expanded(True)
+                        elif cmd_raw == "HIDE":
+                            self.set_expanded(False)
             except Exception:
                 pass
             finally:
@@ -942,7 +954,7 @@ class FloatingOrbApp:
                     msg = wintypes.MSG()
                     while not self._stop_all.is_set() and _user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                         if msg.message == WM_HOTKEY and msg.wParam == HK_ALT_SPACE:
-                            self.root.after(0, lambda: self.set_expanded(not self.is_expanded))
+                            self.set_expanded(not self.is_expanded)
                         _user32.TranslateMessage(ctypes.byref(msg))
                         _user32.DispatchMessageW(ctypes.byref(msg))
             except Exception:
@@ -962,7 +974,7 @@ class FloatingOrbApp:
                     space_down = bool(_user32.GetAsyncKeyState(VK_SPACE) & 0x8000)
                     if alt_down and space_down and (time.time() - last_hit > 0.45):
                         last_hit = time.time()
-                        self.root.after(0, lambda: self.set_expanded(not self.is_expanded))
+                        self.set_expanded(not self.is_expanded)
                         time.sleep(0.35)
                 except Exception:
                     pass
@@ -971,25 +983,74 @@ class FloatingOrbApp:
         threading.Thread(target=_win32_hotkey_loop, daemon=True).start()
         threading.Thread(target=_fallback_poller, daemon=True).start()
 
+    def _on_loaded(self, win) -> None:
+        time.sleep(0.35)
+        w = self.EXPANDED_WIDTH if self.start_expanded else self.IDLE_WIDTH
+        h = self.EXPANDED_HEIGHT if self.start_expanded else self.IDLE_HEIGHT
+        r = 32 if self.start_expanded else 46
+        hwnd = self._resolve_hwnd()
+        if hwnd:
+            _apply_round_rgn_and_capture_excl(hwnd, w, h, r)
+        if self.start_expanded:
+            self.set_expanded(True)
+
+        def _context_poller():
+            while not self._stop_all.is_set():
+                self._refresh_context_pills_async()
+                time.sleep(2.5)
+
+        threading.Thread(target=_context_poller, daemon=True).start()
+
     def shutdown(self) -> None:
         self._stop_all.set()
-        save_orb_state(self.orb_x, self.orb_y)
+        if self.window is not None:
+            try:
+                self.window.destroy()
+            except Exception:
+                pass
+
+    def run(self) -> None:
+        import webview
         try:
-            self.root.quit()
-            self.root.destroy()
+            from screen_brain import start_screen_watcher
+            start_screen_watcher()
         except Exception:
             pass
 
-    def run(self) -> None:
-        try:
-            self.root.mainloop()
-        except KeyboardInterrupt:
-            self.shutdown()
+        os.makedirs(WEBVIEW_STORAGE_DIR, exist_ok=True)
+        self._start_ipc_server()
+        self._start_hotkey_listener()
+
+        init_w = self.EXPANDED_WIDTH if self.start_expanded else self.IDLE_WIDTH
+        init_h = self.EXPANDED_HEIGHT if self.start_expanded else self.IDLE_HEIGHT
+        init_x = max(12, (self.screen_w - init_w) // 2)
+        api = _IslandBridgeAPI(self)
+        html = _build_island_html(_load_logo_data_uri())
+
+        self.window = webview.create_window(
+            "KIRAHT Dynamic Island",
+            html=html,
+            js_api=api,
+            width=init_w,
+            height=init_h,
+            x=init_x,
+            y=8,
+            frameless=True,
+            on_top=True,
+            easy_drag=False,
+            shadow=False,
+            background_color="#040914",
+        )
+        webview.start(self._on_loaded, self.window, storage_path=WEBVIEW_STORAGE_DIR)
+
+
+# Backward-compatible alias for callers & tests
+FloatingOrbApp = DynamicIslandApp
 
 
 def launch_orb_process(expanded: bool = False) -> None:
-    """Focuses an existing Floating Pill/Orb or starts a detached windowless instance."""
-    if send_orb_ipc_command("SHOW" if expanded else "SHOW"):
+    """Focuses an existing Dynamic Island or starts a detached windowless instance."""
+    if send_orb_ipc_command("SHOW" if expanded else "TOGGLE"):
         return
     args = [sys.executable, os.path.abspath(__file__)]
     if expanded:
@@ -1005,5 +1066,5 @@ if __name__ == "__main__":
     start_exp = "--expanded" in sys.argv
     if send_orb_ipc_command("SHOW" if start_exp else "TOGGLE"):
         sys.exit(0)
-    app = FloatingOrbApp(start_expanded=start_exp)
+    app = DynamicIslandApp(start_expanded=start_exp)
     app.run()

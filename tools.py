@@ -1564,6 +1564,14 @@ def generate_qr_code(query: str, call_me: str = "Sir") -> tuple[bool, str]:
     if not re.search(r"\bqr\b|\bqrcode\b", lower):
         return False, ""
 
+    # Never hijack conversational questions about previously generated QR files
+    is_explicit_qr_cmd = bool(
+        lower.startswith(("qr ", "qr:", "qrcode "))
+        or re.search(r"^(?:please\s+)?(?:generate|create|make|podu|pannu|get|build)\s+(?:a\s+)?(?:new\s+)?qr\b", lower)
+    )
+    if re.search(r"\b(?:did you|have you|last|previous|created|open|where is|which file)\b", lower) and not is_explicit_qr_cmd:
+        return False, ""
+
     # Look for explicit URL anywhere in query first
     url_match = re.search(r"https?://\S+|www\.\S+", cleaned)
     data = ""
@@ -1775,6 +1783,61 @@ def clean_voice_command(text: str) -> str:
     raw = re.sub(r"^(?:can\s+you\s+(?:please\s+)?|could\s+you\s+(?:please\s+)?|would\s+you\s+(?:please\s+)?|please\s+|kindly\s+|i\s+want\s+you\s+to\s+|tell\s+me\s+to\s+|just\s+)", "", raw, flags=re.IGNORECASE)
     raw = re.sub(r"(?:,\s*)?(?:please|kiraht|kirath|ai)?[?!.,;]*$", "", raw, flags=re.IGNORECASE).strip()
     return raw
+
+
+def _resolve_recent_generated_file(prefer_qr: bool = False) -> str:
+    """Finds the most recently created/saved/generated file from chat_history.json or generated folders."""
+    chat_path = os.path.join(WORKSPACE_DIR, "chat_history.json")
+    candidates: list[str] = []
+
+    if os.path.exists(chat_path):
+        try:
+            with open(chat_path, "r", encoding="utf-8") as f:
+                hist = json.load(f)
+            if isinstance(hist, list):
+                for entry in reversed(hist):
+                    text = str(entry.get("content") or "")
+                    if not text:
+                        continue
+                    # Look for /static/generated/... or /screenshots/... URLs and Saved to: paths
+                    for m in re.finditer(r"(/static/[^\s\)\"']+|/screenshots/[^\s\)\"']+|[A-Za-z]:[\\/][^\s\)\"']+)", text):
+                        raw = m.group(1).strip().rstrip(".,;:'\"`)")
+                        if raw.startswith("/static/"):
+                            cand = os.path.join(WORKSPACE_DIR, raw.lstrip("/").replace("/", os.sep))
+                        elif raw.startswith("/screenshots/"):
+                            fname = os.path.basename(raw)
+                            cand = os.path.join(os.path.expanduser("~"), "Pictures", "Screenshots", fname)
+                        else:
+                            cand = raw
+                        if os.path.exists(cand) and os.path.isfile(cand):
+                            if prefer_qr and "qr_" not in os.path.basename(cand).lower():
+                                candidates.append(cand)
+                            else:
+                                return cand
+        except Exception:
+            pass
+
+    if candidates:
+        return candidates[0]
+
+    # Fallback: newest file inside static/generated or Pictures/Screenshots
+    search_dirs = [os.path.join(WORKSPACE_DIR, "static", "generated")]
+    if not prefer_qr:
+        search_dirs.append(os.path.join(os.path.expanduser("~"), "Pictures", "Screenshots"))
+    newest_path = ""
+    newest_mtime = -1.0
+    for d in search_dirs:
+        if os.path.isdir(d):
+            for name in os.listdir(d):
+                full = os.path.join(d, name)
+                if os.path.isfile(full):
+                    if prefer_qr and "qr_" not in name.lower():
+                        continue
+                    mt = os.path.getmtime(full)
+                    if mt > newest_mtime:
+                        newest_mtime = mt
+                        newest_path = full
+    return newest_path
 
 
 def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, str]:
@@ -2473,11 +2536,18 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
             return True, close_active_window("active", call_me=call_me)
         return True, close_app(app_to_close, call_me=call_me)
 
-    # 22. Open File or Folder (e.g. "open main.py", "open file contacts.json", "open movie.mp4")
+    # 22. Open File or Folder (including contextual "open the file" / "open the qr file" / "open last file")
     open_file_match = re.search(r"^(?:please\s+)?open\s+(?:the\s+)?(?:file\s+)?([^\n]+)$", user_text.strip(), re.IGNORECASE)
     if open_file_match:
         target_item = open_file_match.group(1).strip()
         clean_item = target_item.lower()
+
+        if clean_item in ("file", "the file", "this file", "that file", "last file", "recent file", "created file", "qr file", "the qr file", "generated file", "image", "the image", "the screenshot", "last screenshot"):
+            recent_path = _resolve_recent_generated_file(prefer_qr=("qr" in clean_item))
+            if recent_path and os.path.exists(recent_path):
+                return True, open_system_item(recent_path, call_me=call_me)
+            return True, f"{call_me}, no recently created or generated file was found on disk."
+
         if clean_item not in ("app", "the app", "it", "that", "this", "terminal", "cmd", "browser") and clean_item not in APP_ALIASES and clean_item not in APP_COMMANDS:
             resolved = resolve_path(target_item)
             if os.path.exists(resolved):

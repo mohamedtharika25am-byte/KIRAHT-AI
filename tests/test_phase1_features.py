@@ -1,6 +1,8 @@
+import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -94,26 +96,37 @@ class TestPhase1Features(unittest.TestCase):
     def test_floating_orb_helpers_and_api_endpoint(self):
         import floating_orb
         import global_hotkeys
+        import screen_brain
 
-        # Clamping and popup placement keep orb & bar within screen bounds
-        x, y = floating_orb.clamp_orb_position(2500, -30, 1920, 1080, 204, 54)
-        self.assertEqual((x, y), (1716, 0))
-        px, py = floating_orb.compute_popup_position(1716, 900, 204, 54, 460, 140, 1920, 1080)
-        self.assertGreaterEqual(px, 10)
-        self.assertLessEqual(px + 460, 1920)
-        self.assertLessEqual(py + 140, 1080)
+        # Clamping and top-center popup placement keep Dynamic Island within screen bounds
+        x, y = floating_orb.clamp_orb_position(2500, -30, 1920, 1200, 288, 46)
+        self.assertEqual((x, y), (1632, 0))
+        px, py = floating_orb.compute_popup_position(816, 8, 288, 46, 640, 380, 1920, 1200)
+        self.assertGreaterEqual(px, 12)
+        self.assertLessEqual(px + 640, 1920)
+        self.assertLessEqual(py + 380, 1200)
+
+        # Hardware Mic Auto-Selector skips Virtual Mic (AudioRelay) and picks Realtek Array
+        fake_devs = [
+            {"index": 0, "name": "Microsoft Sound Mapper - Input", "maxInputChannels": 2},
+            {"index": 1, "name": "Virtual Mic (Virtual Mic for AudioRelay)", "maxInputChannels": 2},
+            {"index": 2, "name": "Microphone Array (Realtek(R) Audio)", "maxInputChannels": 2},
+        ]
+        self.assertEqual(floating_orb.select_best_pyaudio_input_index(fake_devs), 2)
 
         # Global Alt+Space hotkey registration constants exist
         self.assertEqual(global_hotkeys.VK_SPACE, 0x20)
         self.assertTrue(hasattr(global_hotkeys, "HK_ORB_ALT_SPACE"))
 
-        # Verify FloatingOrbApp Tkinter widget construction succeeds cleanly (catches TclError)
-        with patch.object(floating_orb.FloatingOrbApp, "_start_ipc_server", return_value=None), \
-             patch.object(floating_orb.FloatingOrbApp, "_start_hotkey_listener", return_value=None), \
-             patch.object(floating_orb.FloatingOrbApp, "_sync_model_status_async", return_value=None):
-            orb = floating_orb.FloatingOrbApp(start_expanded=False)
-            orb.set_state("vision")
-            orb.shutdown()
+        # Rolling ScreenContextWatcher distinguishes Previous vs Current non-KIRAHT screen
+        watcher = screen_brain.ScreenContextWatcher(maxlen=4)
+        with watcher._lock:
+            watcher._frames.append(screen_brain.ScreenFrame(100.0, 11, "VS Code - core.py", 1920, 1200, b"\x89PNG", "[e1] button \"Run\" @(100,200)", [{"ref": "e1"}]))
+            watcher._frames.append(screen_brain.ScreenFrame(105.0, 22, "Brave - Portfolio", 1920, 1200, b"\x89PNG", "", []))
+        prev_frame, prev_desc = watcher.resolve_frame("what was on previous screen", prefer="prev")
+        self.assertIsNotNone(prev_frame)
+        self.assertEqual(prev_frame.title, "VS Code - core.py")
+        self.assertIn("PREVIOUS SCREEN", prev_desc)
 
         # /api/orb/ask integrates cleanly with core stream
         client = TestClient(web_server.app)
@@ -128,6 +141,31 @@ class TestPhase1Features(unittest.TestCase):
             data = resp.json()
             self.assertEqual(data["status"], "success")
             self.assertEqual(data["reply"], "Orb operational, Sir.")
+
+    def test_qr_question_guard_and_recent_file_open(self):
+        import tools
+        # Question about past QR generation must NOT generate a fake QR code for "file"
+        ok, _ = tools.generate_qr_code("the last did you created the qr file")
+        self.assertFalse(ok)
+
+        # Explicit "open the file" resolves most recently generated QR/file from chat_history.json
+        with tempfile.TemporaryDirectory() as td:
+            gen_dir = os.path.join(td, "static", "generated")
+            os.makedirs(gen_dir, exist_ok=True)
+            qr_file = os.path.join(gen_dir, "qr_123456.png")
+            with open(qr_file, "wb") as f:
+                f.write(b"\x89PNG")
+            chat_path = os.path.join(td, "chat_history.json")
+            with open(chat_path, "w", encoding="utf-8") as f:
+                json.dump([{"role": "assistant", "content": "Saved to: /static/generated/qr_123456.png"}], f)
+
+            opened = []
+            with patch.object(tools, "WORKSPACE_DIR", td), \
+                 patch.object(tools, "open_system_item", side_effect=lambda p, call_me="Sir": (opened.append(p), f"Opened {p}")[1]):
+                handled, msg = tools.execute_system_command("open the file")
+                self.assertTrue(handled)
+                self.assertEqual(opened, [qr_file])
+                self.assertIn("qr_123456.png", msg)
 
     def test_freefall_screen_vision_and_desktop_actions(self):
         with tempfile.TemporaryDirectory() as td:
@@ -146,8 +184,10 @@ class TestPhase1Features(unittest.TestCase):
             fake_client = type("Client", (), {"models": _FakeModels()})()
             clicks = []
 
-            with patch("system_tools.take_silent_screenshot", return_value=shot), \
-                 patch("system_tools.get_active_window_info", return_value={"hwnd": 1, "title": "Chrome", "screen_w": 1920, "screen_h": 1080}), \
+            import screen_brain
+            fake_frame = screen_brain.ScreenFrame(time.time(), 1, "Chrome", 1920, 1080, b"\x89PNG", '[e1] button "Submit" @(960,540)', [{"ref": "e1", "x": 960, "y": 540}])
+            with patch.object(screen_brain.ScreenContextWatcher, "resolve_frame", return_value=(fake_frame, "LIVE SCREEN (Chrome)")), \
+                 patch("screen_brain.save_frame_preview", return_value=shot), \
                  patch("system_tools.click_screen_coords", side_effect=lambda x, y, **kw: (clicks.append((x, y)), (True, f"Clicked ({x}, {y})"))[1]), \
                  patch("core.get_gemini_client", return_value=(fake_client, "gemini-3.1-flash-lite")), \
                  patch("core.is_online", return_value=True):

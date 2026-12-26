@@ -1755,110 +1755,27 @@ def handle_whatsapp_conversational_followup(cleaned: str, call_me: str = "Sir") 
     return False, "", "", ""
 
 
-def analyze_screen_with_vision(user_prompt: str, call_me: str = "Sir", execute_action: bool = False) -> Dict[str, Any]:
+def analyze_screen_with_vision(
+    user_prompt: str,
+    call_me: str = "Sir",
+    execute_action: bool = False,
+    frame_pref: str = "auto",
+) -> Dict[str, Any]:
     """
-    Freefall-inspired desktop Screen Vision:
-    Captures live desktop screen silently, analyzes it via Gemini Multimodal Vision
-    (with active window metadata), and optionally performs a grounded click/scroll/hotkey.
+    Freefall-inspired desktop Screen Vision delegating to screen_brain.reason_over_screen
+    (with rolling Previous/Current screen buffer & Windows UIA accessibility tree).
     """
-    from system_tools import (
-        take_silent_screenshot,
-        get_active_window_info,
-        click_screen_coords,
-        scroll_screen,
-        press_hotkey,
+    from screen_brain import reason_over_screen
+    return reason_over_screen(
+        user_prompt=user_prompt,
+        frame_pref=frame_pref,
+        call_me=call_me,
+        execute_action=execute_action,
     )
-
-    shot_path = take_silent_screenshot()
-    if not shot_path or not os.path.exists(shot_path):
-        return {"status": "error", "reply": f"{call_me}, failed to capture the desktop screen for vision analysis."}
-
-    win_info = get_active_window_info()
-    sw = win_info.get("screen_w", 1920)
-    sh = win_info.get("screen_h", 1080)
-    win_title = win_info.get("title") or "Desktop"
-
-    with open(shot_path, "rb") as f:
-        png_bytes = f.read()
-
-    client, _ = get_gemini_client()
-    if client is not None and is_online():
-        try:
-            from google.genai import types
-            action_rules = (
-                "If the user explicitly asks to CLICK, OPEN, or SCROLL a visible UI element on screen, "
-                "respond ONLY with compact JSON: "
-                '{"action":"click|double_click|scroll|none","x_norm":0-1000,"y_norm":0-1000,"direction":"down|up","label":"button name","reply":"short answer"}. '
-                "Otherwise respond in plain concise sentences directly answering what is visible on screen."
-                if execute_action
-                else "Answer concisely in 2-5 short bullet/sentences based strictly on what is visible on screen (active errors, UI text, next step)."
-            )
-            vision_prompt = (
-                f"Active Window: {win_title} | Resolution: {sw}x{sh}\n"
-                f"User Request: {user_prompt}\n"
-                f"Address the user as '{call_me}'. {action_rules}"
-            )
-            raw_text = ""
-            for model_name in (_resolve_gemini_model(), "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"):
-                try:
-                    resp = client.models.generate_content(
-                        model=model_name,
-                        contents=[
-                            types.Part.from_bytes(data=png_bytes, mime_type="image/png"),
-                            vision_prompt,
-                        ],
-                        config=types.GenerateContentConfig(temperature=0.15, max_output_tokens=360),
-                    )
-                    raw_text = (getattr(resp, "text", None) or "").strip()
-                    if raw_text:
-                        break
-                except Exception:
-                    continue
-
-            if raw_text:
-                if execute_action and "{" in raw_text and "}" in raw_text:
-                    try:
-                        json_blob = raw_text[raw_text.find("{"):raw_text.rfind("}") + 1]
-                        parsed = json.loads(json_blob)
-                        act = str(parsed.get("action") or "none").lower()
-                        label = str(parsed.get("label") or "Target")
-                        reply_txt = str(parsed.get("reply") or "").strip()
-                        if act in ("click", "double_click") and "x_norm" in parsed and "y_norm" in parsed:
-                            xn = max(0, min(1000, int(parsed["x_norm"])))
-                            yn = max(0, min(1000, int(parsed["y_norm"])))
-                            px = int(xn * sw / 1000)
-                            py = int(yn * sh / 1000)
-                            try:
-                                from floating_orb import send_orb_ipc_command
-                                send_orb_ipc_command(f"HIGHLIGHT {px} {py} {label[:30]}")
-                            except Exception:
-                                pass
-                            _, click_msg = click_screen_coords(px, py, double=(act == "double_click"), call_me=call_me)
-                            return {
-                                "status": "success",
-                                "reply": f"{reply_txt} ({click_msg})".strip(),
-                                "screenshot_path": shot_path,
-                                "action": act,
-                                "coords": [px, py],
-                            }
-                        if act == "scroll":
-                            _, sc_msg = scroll_screen(str(parsed.get("direction") or "down"), call_me=call_me)
-                            return {"status": "success", "reply": f"{reply_txt} ({sc_msg})".strip(), "screenshot_path": shot_path}
-                    except Exception:
-                        pass
-                return {"status": "success", "reply": raw_text, "screenshot_path": shot_path}
-        except Exception as vis_err:
-            print(f"[!] Vision API warning: {vis_err}")
-
-    return {
-        "status": "offline",
-        "reply": f"{call_me}, screen captured for '{win_title}' ({sw}x{sh}) at {shot_path}, but Vision analysis requires online Gemini access.",
-        "screenshot_path": shot_path,
-    }
 
 
 def handle_screen_vision_intent(cleaned: str, call_me: str = "Sir") -> Tuple[bool, str, str, str]:
-    """Routes Freefall-inspired Screen Vision, scroll, and shortcut commands cleanly."""
+    """Routes Freefall-inspired Screen Vision, Previous-Screen recall, scroll, and shortcut commands."""
     low = (cleaned or "").strip().lower()
     if not low:
         return False, "", "", ""
@@ -1880,16 +1797,17 @@ def handle_screen_vision_intent(cleaned: str, call_me: str = "Sir") -> Tuple[boo
 
     vision_triggers = (
         low.startswith("/screen"),
-        bool(re.search(r"\b(?:look|see|check|read|analyze|inspect|explain)\s+(?:at\s+)?(?:my\s+|this\s+)?screen\b", low)),
-        bool(re.search(r"\bwhat(?:'s|\s+is)\s+on\s+(?:my\s+|the\s+)?screen\b", low)),
-        "screen la enna" in low or "screen vision" in low or "on my screen click" in low,
+        bool(re.search(r"\b(?:look|see|check|read|analyze|inspect|explain)\s+(?:at\s+)?(?:my\s+|the\s+|this\s+|previous\s+|last\s+)?screen\b", low)),
+        bool(re.search(r"\bwhat(?:'s|\s+is|\s+was)\s+(?:on|in)\s+(?:my\s+|the\s+|previous\s+|last\s+)?(?:screen|window)\b", low)),
+        "screen la enna" in low or "screen vision" in low or "on my screen click" in low or "previous screen" in low or "last screen" in low,
     )
     if any(vision_triggers):
         prompt = cleaned[7:].strip() if low.startswith("/screen") else cleaned
         if not prompt:
             prompt = "Describe what is visible on my screen and highlight anything important or any errors."
         want_action = bool(re.search(r"\b(click|tap|press|scroll)\b", low))
-        res = analyze_screen_with_vision(prompt, call_me=call_me, execute_action=want_action)
+        frame_pref = "prev" if any(k in low for k in ("previous", "prev ", "last screen", "munnadi", "before this", "earlier")) else "auto"
+        res = analyze_screen_with_vision(prompt, call_me=call_me, execute_action=want_action, frame_pref=frame_pref)
         return True, "screen_vision", "analyze_screen_with_vision", res.get("reply", f"{call_me}, screen checked.")
 
     return False, "", "", ""
