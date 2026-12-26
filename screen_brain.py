@@ -55,7 +55,24 @@ def _is_kiraht_window(title: str) -> bool:
 
 
 def _capture_monitor_png(max_width: int = 1440) -> Tuple[bytes, int, int]:
-    """Captures primary desktop display cleanly via mss and returns (png_bytes, sw, sh)."""
+    """
+    Captures primary desktop display cleanly via mss and returns (png_bytes, sw, sh).
+    Temporarily applies WDA_EXCLUDEFROMCAPTURE ONLY during the grab so KIRAHT's Island
+    never blocks AI vision yet stays 100% visible in user screenshots & Alt+Tab.
+    """
+    import ctypes
+    import sys
+
+    island_hwnd = 0
+    user32 = ctypes.windll.user32 if sys.platform == "win32" else None
+    if user32:
+        try:
+            island_hwnd = int(user32.FindWindowW(None, "KIRAHT Dynamic Island") or 0)
+            if island_hwnd:
+                user32.SetWindowDisplayAffinity(island_hwnd, 0x00000011)
+        except Exception:
+            island_hwnd = 0
+
     try:
         import mss
         with mss.MSS() as sct:
@@ -70,7 +87,6 @@ def _capture_monitor_png(max_width: int = 1440) -> Tuple[bytes, int, int]:
             img.save(buf, format="PNG", optimize=True)
             return buf.getvalue(), sw, sh
     except Exception:
-        # Fallback to existing Win32 BitBlt capture if mss fails
         from system_tools import take_silent_screenshot, get_active_window_info
         info = get_active_window_info()
         path = take_silent_screenshot()
@@ -78,6 +94,12 @@ def _capture_monitor_png(max_width: int = 1440) -> Tuple[bytes, int, int]:
             with open(path, "rb") as f:
                 return f.read(), int(info.get("screen_w", 1920)), int(info.get("screen_h", 1080))
         return b"", int(info.get("screen_w", 1920)), int(info.get("screen_h", 1080))
+    finally:
+        if user32 and island_hwnd:
+            try:
+                user32.SetWindowDisplayAffinity(island_hwnd, 0x00000000)
+            except Exception:
+                pass
 
 
 def extract_uia_elements(max_items: int = 35) -> Tuple[str, List[Dict[str, Any]]]:

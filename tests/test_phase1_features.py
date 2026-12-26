@@ -118,6 +118,16 @@ class TestPhase1Features(unittest.TestCase):
         self.assertEqual(global_hotkeys.VK_SPACE, 0x20)
         self.assertTrue(hasattr(global_hotkeys, "HK_ORB_ALT_SPACE"))
 
+        # Verify DPI-aware DynamicIslandApp widget builds & morphs cleanly (idle <-> expanded)
+        with patch.object(floating_orb.DynamicIslandApp, "_start_ipc_server", return_value=None), \
+             patch.object(floating_orb.DynamicIslandApp, "_start_hotkey_listener", return_value=None), \
+             patch.object(floating_orb.DynamicIslandApp, "_sync_model_status_async", return_value=None), \
+             patch.object(floating_orb.DynamicIslandApp, "_context_poll_loop", return_value=None):
+            island = floating_orb.DynamicIslandApp(start_expanded=False)
+            island.set_expanded(True)
+            island.set_expanded(False)
+            island.shutdown()
+
         # Rolling ScreenContextWatcher distinguishes Previous vs Current non-KIRAHT screen
         watcher = screen_brain.ScreenContextWatcher(maxlen=4)
         with watcher._lock:
