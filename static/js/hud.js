@@ -5594,6 +5594,7 @@
     }
 
     // Comprehensive Keyboard Shortcuts: F1, F11, Esc, Ctrl+K, Ctrl+Shift+S, Ctrl+L, Alt+1..5, Alt+M, Alt+T, Alt+Q
+    // Use capture phase so browser shortcuts (e.g. Ctrl+K omnibox search) never steal focus from KIRAHT HUD
     window.addEventListener('keydown', function (e) {
       // 1. F1: Toggle Shortcuts Modal
       if (e.key === 'F1') {
@@ -5636,12 +5637,27 @@
         }
       }
 
-      // 3. Ctrl + K: Quick Focus Chat Input
-      if (e.ctrlKey && (e.key === 'k' || e.key === 'K')) {
+      // 3. Ctrl + K: Quick Focus Chat Input (opens chat panel/tab if hidden or in Voice Mode)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K' || e.code === 'KeyK')) {
         e.preventDefault();
+        e.stopPropagation();
+        if (shortcutsModal && shortcutsModal.style.display === 'flex') hideShortcutsModal();
+        if (notesModal && notesModal.style.display !== 'none') notesModal.style.display = 'none';
+        if (agModelPopover && agModelPopover.style.display !== 'none') agModelPopover.style.display = 'none';
+        if (typeof currentHudMode !== 'undefined' && currentHudMode === 'voice' && typeof setHudMode === 'function') {
+          setHudMode('chat', false);
+        }
+        const rp = document.getElementById('right-panel');
+        if (rp && rp.classList.contains('collapsed')) {
+          rp.classList.remove('collapsed');
+        }
+        const chatTabBtn = document.getElementById('tab-btn-chat');
+        if (chatTabBtn && !chatTabBtn.classList.contains('active')) {
+          chatTabBtn.click();
+        }
         if (chatInput) {
           chatInput.focus();
-          chatInput.select();
+          if (chatInput.value) chatInput.select();
         }
         return;
       }
@@ -5713,7 +5729,7 @@
         e.preventDefault();
         toggleVoiceMode();
       }
-    });
+    }, true);
 
     // 1. Drag Resizer: Left (Telemetry)
     if (resizerLeft) {

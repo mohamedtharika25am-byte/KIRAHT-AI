@@ -298,6 +298,8 @@ class DynamicIslandApp:
         self._build_context_menu()
 
         self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, 46)
+        self.root.bind("<Control-k>", self._on_ctrl_k)
+        self.root.bind("<Control-K>", self._on_ctrl_k)
         self._start_ipc_server()
         self._start_hotkey_listener()
         self._animate_loop()
@@ -520,6 +522,15 @@ class DynamicIslandApp:
             self.menu.tk_popup(event.x_root, event.y_root)
         finally:
             self.menu.grab_release()
+
+    def _on_ctrl_k(self, _event=None) -> str:
+        if not self.is_expanded:
+            self.set_expanded(True)
+        else:
+            self.entry.focus_force()
+        self.entry.selection_range(0, "end")
+        self.entry.icursor("end")
+        return "break"
 
     def set_expanded(self, show: bool) -> None:
         self.root.deiconify()
