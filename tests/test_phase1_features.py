@@ -256,6 +256,29 @@ class TestPhase1Features(unittest.TestCase):
             self.assertIn("systematic-debugging", reply)
             self.assertIn("Jesse Vincent", reply)
 
+    def test_circle_to_search_crop_and_vision_api(self):
+        import base64
+        import circle_search
+
+        pts = [(200, 150), (320, 280), (210, 270)]
+        x1, y1, x2, y2 = circle_search.compute_circle_crop_box(pts, 1920, 1200, pad=20)
+        self.assertEqual((x1, y1, x2, y2), (180, 130, 340, 300))
+
+        fake_resp = type("Resp", (), {"text": "This photo shows Ada Lovelace."})()
+        fake_client = type("Client", (), {"models": type("M", (), {"generate_content": staticmethod(lambda **_kw: fake_resp)})()})()
+
+        client = TestClient(web_server.app)
+        with patch("core.get_gemini_client", return_value=(fake_client, "gemini-3.5-flash-lite")), \
+             patch("core.is_online", return_value=True):
+            r = client.post("/api/vision/circle", json={
+                "crop_b64": base64.b64encode(b"\x89PNG\r\n\x1a\n").decode("ascii"),
+                "context_b64": base64.b64encode(b"\x89PNG\r\n\x1a\n").decode("ascii"),
+                "prompt": "Who is in this photo?"
+            })
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["status"], "success")
+            self.assertIn("Ada Lovelace", r.json()["reply"])
+
 
 if __name__ == "__main__":
     unittest.main()

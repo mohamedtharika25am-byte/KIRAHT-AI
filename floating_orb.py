@@ -263,7 +263,7 @@ class DynamicIslandApp:
 
     IDLE_WIDTH = 340
     IDLE_HEIGHT = 48
-    BAR_WIDTH = 560
+    BAR_WIDTH = 590
     BAR_HEIGHT = 58
     REPLY_HEIGHT = 186
 
@@ -404,13 +404,22 @@ class DynamicIslandApp:
         self.entry.bind("<Escape>", lambda _e: self.set_expanded(False))
 
         self.vision_btn = tk.Button(
+            inp_row, text="🎯", bg="#1a1238", fg="#00f3ff",
+            activebackground="#2d2063", activeforeground="#ffffff",
+            relief="flat", bd=0, font=("Segoe UI", 10),
+            width=3, pady=5, cursor="hand2",
+            command=self._launch_circle_search
+        )
+        self.vision_btn.pack(side="left", padx=(6, 4))
+
+        self.screen_btn = tk.Button(
             inp_row, text="👁️", bg="#1f1447", fg="#e9d5ff",
             activebackground="#342270", activeforeground="#ffffff",
             relief="flat", bd=0, font=("Segoe UI", 10),
             width=3, pady=5, cursor="hand2",
             command=lambda: self._trigger_screen_vision_async(self.prompt_var.get())
         )
-        self.vision_btn.pack(side="left", padx=(6, 4))
+        self.screen_btn.pack(side="left", padx=(0, 4))
 
         self.mic_btn = tk.Button(
             inp_row, text="🎙️", bg="#0f2854", fg="#ffffff",
@@ -451,6 +460,7 @@ class DynamicIslandApp:
             activebackground="#123066", activeforeground=BORDER_CYAN
         )
         self.menu.add_command(label="⚡ Command Bar (Alt+Space)", command=lambda: self.set_expanded(not self.is_expanded))
+        self.menu.add_command(label="🎯 Circle to Search (Ctrl+Shift+C)", command=self._launch_circle_search)
         self.menu.add_command(label="👁️ See Current Screen", command=lambda: self._trigger_screen_vision_async(""))
         self.menu.add_command(label="🎙️ Voice Command", command=self._start_voice_from_menu)
         self.menu.add_command(label="🌐 Open Full Web HUD", command=self._open_full_hud)
@@ -587,6 +597,19 @@ class DynamicIslandApp:
             threading.Thread(target=_bring_hud_to_front, daemon=True).start()
         except Exception:
             webbrowser.open(SERVER_URL)
+
+    def _launch_circle_search(self) -> None:
+        try:
+            from circle_search import CircleSearchOverlay
+            if self.is_expanded:
+                self.set_expanded(False)
+            CircleSearchOverlay(master=self.root)
+        except Exception:
+            try:
+                from circle_search import launch_circle_search_process
+                launch_circle_search_process()
+            except Exception:
+                pass
 
     def _trigger_screen_vision_async(self, prompt: str = "") -> None:
         if self.is_busy:
@@ -863,6 +886,8 @@ class DynamicIslandApp:
                             self.root.after(0, lambda: self.set_expanded(True))
                         elif cmd_raw == "HIDE":
                             self.root.after(0, lambda: self.set_expanded(False))
+                        elif cmd_raw == "CIRCLE":
+                            self.root.after(0, self._launch_circle_search)
                         elif cmd_raw.startswith("HIGHLIGHT "):
                             parts = raw.split(None, 3)
                             if len(parts) >= 3:

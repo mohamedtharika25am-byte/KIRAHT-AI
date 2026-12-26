@@ -356,6 +356,28 @@ async def post_vision_screen(request: Request):
         return {"status": "error", "message": str(e)}
 
 
+@app.post("/api/vision/circle")
+async def post_vision_circle(request: Request):
+    """Circle-to-Search dual-image Vision endpoint (circled closeup + page context)."""
+    import base64
+    try:
+        body = await request.json()
+        crop_b64 = str(body.get("crop_b64") or "").strip()
+        ctx_b64 = str(body.get("context_b64") or "").strip()
+        prompt = str(body.get("prompt") or "").strip()
+        if not crop_b64:
+            return {"status": "error", "message": "Missing circled crop image."}
+        crop_bytes = base64.b64decode(crop_b64)
+        ctx_bytes = base64.b64decode(ctx_b64) if ctx_b64 else b""
+        from screen_brain import reason_over_screen_region
+        mem = load_memory()
+        call_me = mem.get("call_me", "Sir")
+        res = await asyncio.to_thread(reason_over_screen_region, crop_bytes, ctx_bytes, prompt, call_me)
+        return res
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
 @app.post("/api/quick-action")
 async def handle_quick_action(req: QuickActionRequest):
     """Executes predefined dashboard quick actions."""

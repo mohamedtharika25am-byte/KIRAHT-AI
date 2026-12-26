@@ -42,6 +42,7 @@ WM_QUIT = 0x0012
 VK_F8 = 0x77
 VK_F9 = 0x78
 VK_F10 = 0x79
+VK_C = 0x43
 VK_K = 0x4B
 VK_S = 0x53
 VK_D = 0x44
@@ -69,6 +70,7 @@ HK_DIAG_CA = 302      # Ctrl + Alt + D
 HK_DIAG_CS = 303      # Ctrl + Shift + D
 
 HK_ORB_ALT_SPACE = 400  # Alt + Space (Floating Orb)
+HK_CIRCLE_CSC = 401     # Ctrl + Shift + C (Circle to Search)
 
 _hotkey_thread = None
 _poller_thread = None
@@ -273,6 +275,26 @@ def _trigger_orb_toggle():
         print(f"[!] Floating Orb Alt+Space trigger error: {e}")
 
 
+def _trigger_circle_search():
+    """Launches KIRAHT Circle to Search overlay via Ctrl+Shift+C."""
+    global _last_trigger_time
+    with _trigger_lock:
+        now = time.time()
+        if now - _last_trigger_time < 0.5:
+            return
+        _last_trigger_time = now
+
+    _attach_thread_to_input_desktop()
+    try:
+        from floating_orb import send_orb_ipc_command
+        if send_orb_ipc_command("CIRCLE"):
+            return
+        from circle_search import launch_circle_search_process
+        launch_circle_search_process()
+    except Exception as e:
+        print(f"[!] Circle to Search trigger error: {e}")
+
+
 def _is_down(vk):
     if not _user32:
         return False
@@ -296,9 +318,13 @@ def _poller_worker(stop_evt: threading.Event):
             k = _is_down(VK_K)
             d = _is_down(VK_D)
             s = _is_down(VK_S)
+            c = _is_down(VK_C)
             space = _is_down(VK_SPACE)
 
-            if alt and space and not ctrl and not shift and not win:
+            if ctrl and shift and c and not alt and not win:
+                threading.Thread(target=_trigger_circle_search, daemon=True).start()
+                time.sleep(0.5)
+            elif alt and space and not ctrl and not shift and not win:
                 # Only launch if floating_orb isn't already active
                 try:
                     from floating_orb import send_orb_ipc_command
@@ -347,6 +373,7 @@ def _hotkey_worker(ready_evt: threading.Event):
         (HK_SCREEN_CA, MOD_CONTROL | MOD_ALT, VK_S, "Ctrl+Alt+S (Screenshot)"),
         (HK_SCREEN_CS, MOD_CONTROL | MOD_SHIFT, VK_S, "Ctrl+Shift+S (Screenshot)"),
         (HK_SCREEN_WA, MOD_WIN | MOD_ALT, VK_S, "Win+Alt+S (Screenshot)"),
+        (HK_CIRCLE_CSC, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_C, "Ctrl+Shift+C (Circle to Search)"),
     ]
 
     active_ids = []
@@ -369,6 +396,8 @@ def _hotkey_worker(ready_evt: threading.Event):
                     threading.Thread(target=_trigger_global_screenshot, daemon=True).start()
                 elif hk_id in (HK_DIAG_F10, HK_DIAG_WS, HK_DIAG_CA, HK_DIAG_CS):
                     threading.Thread(target=_trigger_global_diag, daemon=True).start()
+                elif hk_id == HK_CIRCLE_CSC:
+                    threading.Thread(target=_trigger_circle_search, daemon=True).start()
                 elif hk_id == HK_ORB_ALT_SPACE:
                     threading.Thread(target=_trigger_orb_toggle, daemon=True).start()
 

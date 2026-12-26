@@ -282,3 +282,61 @@ def reason_over_screen(
         "reply": f"{call_me}, captured current screen '{frame.title}' ({len(frame.uia_elements or [])} UI elements read), but Vision analysis needs online Gemini access.",
         "screenshot_path": shot_path,
     }
+
+
+def reason_over_screen_region(
+    crop_png_bytes: bytes,
+    context_png_bytes: bytes = b"",
+    user_prompt: str = "",
+    call_me: str = "Sir",
+) -> Dict[str, Any]:
+    """
+    Circle-to-Search Multimodal Vision:
+    Analyzes a tightly cropped region circled by the user together with full-screen
+    context (topics, headings, captions) to identify people, errors, products, or text.
+    """
+    from core import get_gemini_client, _resolve_gemini_model, is_online
+
+    if not crop_png_bytes:
+        return {"status": "error", "reply": f"{call_me}, no circled image region provided."}
+
+    prompt = (user_prompt or "").strip() or (
+        "Identify who or what is inside the circled region (Image 1), using Image 2 for surrounding page/topic context."
+    )
+
+    client, _ = get_gemini_client()
+    if client is not None and is_online():
+        try:
+            from google.genai import types
+            parts = [types.Part.from_bytes(data=crop_png_bytes, mime_type="image/png")]
+            if context_png_bytes:
+                parts.append(types.Part.from_bytes(data=context_png_bytes, mime_type="image/png"))
+
+            full_prompt = (
+                f"Address the user as '{call_me}'.\n"
+                "Image 1 is the EXACT closeup region the user circled on their screen.\n"
+                + ("Image 2 is the full screen around it (article title, video caption, topic context).\n" if context_png_bytes else "")
+                + f"User Question: {prompt}\n"
+                "Give a direct, sharp answer in 1-4 concise sentences or bullet points identifying the person, object, error, or concept."
+            )
+            parts.append(full_prompt)
+
+            for model_name in ("gemini-3.5-flash-lite", _resolve_gemini_model(), "gemini-3.1-flash-lite"):
+                try:
+                    resp = client.models.generate_content(
+                        model=model_name,
+                        contents=parts,
+                        config=types.GenerateContentConfig(temperature=0.15, max_output_tokens=420),
+                    )
+                    txt = (getattr(resp, "text", None) or "").strip()
+                    if txt:
+                        return {"status": "success", "reply": txt}
+                except Exception:
+                    continue
+        except Exception as exc:
+            print(f"[!] Circle Vision error: {exc}")
+
+    return {
+        "status": "offline",
+        "reply": f"{call_me}, Circle-to-Search Vision requires online Gemini access.",
+    }
