@@ -177,6 +177,32 @@ class TestPhase1Features(unittest.TestCase):
                 self.assertEqual(opened, [qr_file])
                 self.assertIn("qr_123456.png", msg)
 
+                # When multiple different files exist in recent discussion, suggest options & open on confirmation ('2')
+                notes_file = os.path.join(td, "meeting_notes.txt")
+                code_file = os.path.join(td, "script.py")
+                with open(notes_file, "w", encoding="utf-8") as f:
+                    f.write("notes")
+                with open(code_file, "w", encoding="utf-8") as f:
+                    f.write("print(1)")
+                with open(chat_path, "w", encoding="utf-8") as f:
+                    json.dump([
+                        {"role": "assistant", "content": "I updated script.py for you."},
+                        {"role": "assistant", "content": "Saved notes in meeting_notes.txt."},
+                    ], f)
+
+                opened.clear()
+                handled_q, _, _, suggest_msg = core.check_deterministic_intent("open the file")
+                self.assertTrue(handled_q)
+                self.assertIn("did you mean", suggest_msg.lower())
+                self.assertIn("meeting_notes.txt", suggest_msg)
+                self.assertIn("script.py", suggest_msg)
+                self.assertEqual(opened, [])
+
+                handled_pick, _, _, pick_msg = core.check_deterministic_intent("2")
+                self.assertTrue(handled_pick)
+                self.assertEqual(opened, [code_file])
+                self.assertIn("script.py", pick_msg)
+
     def test_freefall_screen_vision_and_desktop_actions(self):
         with tempfile.TemporaryDirectory() as td:
             shot = os.path.join(td, "vision_test.png")

@@ -1785,42 +1785,125 @@ def clean_voice_command(text: str) -> str:
     return raw
 
 
-def _resolve_recent_generated_file(prefer_qr: bool = False) -> str:
-    """Finds the most recently created/saved/generated file from chat_history.json or generated folders."""
+PENDING_FILE_PICK_NAME = ".kiraht_pending_file.json"
+
+_FILE_EXT_PATTERN = re.compile(
+    r"(/static/[^\s\)\"']+|/screenshots/[^\s\)\"']+|[A-Za-z]:[\\/][^\s\)\"']+|\b[A-Za-z0-9_\-\.]+\.(?:py|js|ts|tsx|html|css|json|md|txt|png|jpg|jpeg|webp|pdf|docx|xlsx|csv|mp4|mp3|bat|vbs|rs|log)\b)"
+)
+
+
+def _pending_file_pick_path() -> str:
+    return os.path.join(WORKSPACE_DIR, PENDING_FILE_PICK_NAME)
+
+
+def _save_pending_file_pick(candidates: list[dict]) -> None:
+    try:
+        with open(_pending_file_pick_path(), "w", encoding="utf-8") as f:
+            json.dump(candidates, f, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def _load_pending_file_pick() -> list[dict]:
+    p = _pending_file_pick_path()
+    if not os.path.exists(p):
+        return []
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def clear_pending_file_pick() -> None:
+    p = _pending_file_pick_path()
+    if os.path.exists(p):
+        try:
+            os.remove(p)
+        except Exception:
+            pass
+
+
+def _resolve_files_from_recent_discussion(user_text: str = "", limit: int = 4) -> list[dict]:
+    """
+    Scans the recent turns of chat_history.json for ANY discussed, created, edited,
+    or generated file paths, scoring candidates against clues in `user_text`.
+    """
     chat_path = os.path.join(WORKSPACE_DIR, "chat_history.json")
-    candidates: list[str] = []
+    low_q = (user_text or "").lower()
+    want_qr = "qr" in low_q
+    want_shot = any(k in low_q for k in ("screenshot", "screen", "vision"))
+    want_img = want_qr or want_shot or any(k in low_q for k in ("image", "photo", "pic", "png", "jpg"))
+    want_code = any(k in low_q for k in ("code", "python", "script", ".py", "js", "html", "css"))
+    want_doc = any(k in low_q for k in ("pdf", "doc", "docx", "report", "note", "txt", "md", "csv", "excel"))
+
+    seen_real: set[str] = set()
+    candidates: list[dict] = []
 
     if os.path.exists(chat_path):
         try:
             with open(chat_path, "r", encoding="utf-8") as f:
                 hist = json.load(f)
             if isinstance(hist, list):
-                for entry in reversed(hist):
+                recent_entries = list(reversed(hist[-14:]))
+                for turn_idx, entry in enumerate(recent_entries):
                     text = str(entry.get("content") or "")
                     if not text:
                         continue
-                    # Look for /static/generated/... or /screenshots/... URLs and Saved to: paths
-                    for m in re.finditer(r"(/static/[^\s\)\"']+|/screenshots/[^\s\)\"']+|[A-Za-z]:[\\/][^\s\)\"']+)", text):
+                    for m in _FILE_EXT_PATTERN.finditer(text):
                         raw = m.group(1).strip().rstrip(".,;:'\"`)")
                         if raw.startswith("/static/"):
                             cand = os.path.join(WORKSPACE_DIR, raw.lstrip("/").replace("/", os.sep))
                         elif raw.startswith("/screenshots/"):
-                            fname = os.path.basename(raw)
-                            cand = os.path.join(os.path.expanduser("~"), "Pictures", "Screenshots", fname)
-                        else:
+                            cand = os.path.join(os.path.expanduser("~"), "Pictures", "Screenshots", os.path.basename(raw))
+                        elif re.match(r"^[A-Za-z]:[\\/]", raw):
                             cand = raw
-                        if os.path.exists(cand) and os.path.isfile(cand):
-                            if prefer_qr and "qr_" not in os.path.basename(cand).lower():
-                                candidates.append(cand)
-                            else:
-                                return cand
+                        else:
+                            ws_cand = os.path.join(WORKSPACE_DIR, raw)
+                            cand = ws_cand if os.path.exists(ws_cand) else resolve_path(raw)
+                        if not cand or not os.path.exists(cand) or not os.path.isfile(cand):
+                            continue
+                        norm = os.path.normcase(os.path.abspath(cand))
+                        if norm in seen_real:
+                            continue
+                        seen_real.add(norm)
+
+                        bname = os.path.basename(cand)
+                        blow = bname.lower()
+                        score = max(0, 20 - turn_idx * 2)
+                        if want_qr and "qr_" in blow:
+                            score += 30
+                        elif want_shot and "vision_" in blow:
+                            score += 25
+                        elif want_img and blow.endswith((".png", ".jpg", ".jpeg", ".webp")):
+                            score += 18
+                        elif want_code and blow.endswith((".py", ".js", ".ts", ".html", ".css")):
+                            score += 20
+                        elif want_doc and blow.endswith((".pdf", ".docx", ".txt", ".md", ".csv", ".xlsx")):
+                            score += 20
+
+                        candidates.append({
+                            "path": os.path.abspath(cand),
+                            "name": bname,
+                            "turns_ago": turn_idx,
+                            "role": str(entry.get("role") or "chat"),
+                            "score": score,
+                        })
         except Exception:
             pass
 
-    if candidates:
-        return candidates[0]
+    candidates.sort(key=lambda c: (-c["score"], c["turns_ago"]))
+    return candidates[:limit]
 
-    # Fallback: newest file inside static/generated or Pictures/Screenshots
+
+def _resolve_recent_generated_file(prefer_qr: bool = False) -> str:
+    """Backward-compatible helper returning the top file path from recent discussion or generated dirs."""
+    hint = "qr" if prefer_qr else ""
+    found = _resolve_files_from_recent_discussion(hint, limit=2)
+    if found:
+        return found[0]["path"]
+
     search_dirs = [os.path.join(WORKSPACE_DIR, "static", "generated")]
     if not prefer_qr:
         search_dirs.append(os.path.join(os.path.expanduser("~"), "Pictures", "Screenshots"))
@@ -1838,6 +1921,117 @@ def _resolve_recent_generated_file(prefer_qr: bool = False) -> str:
                         newest_mtime = mt
                         newest_path = full
     return newest_path
+
+
+def _is_contextual_file_open_query(cleaned: str) -> bool:
+    low = (cleaned or "").strip().lower()
+    patterns = (
+        r"^(?:please\s+)?open\s+(?:the\s+|this\s+|that\s+|last\s+|recent\s+|latest\s+|created\s+|saved\s+|generated\s+)?(?:qr\s+|code\s+|python\s+|image\s+|pdf\s+|doc\s+|document\s+|text\s+)?(?:file|document|image|screenshot)$",
+        r"^(?:antha|anda|intha|last|recent)\s+(?:file|qr\s+file|document|image)\s+(?:open|kattu|show)(?:\s+pannu)?$",
+        r"^(?:entha|which)\s+(?:file|document)\b",
+    )
+    return any(re.search(p, low) for p in patterns)
+
+
+def handle_contextual_file_followup(user_text: str, call_me: str = "Sir") -> tuple[bool, str]:
+    """
+    Handles confirmation replies ('yes', '1', '2', 'ithu thaan', 'cancel') when KIRAHT
+    suggested possible file(s) from the recent chat discussion, plus contextual 'open the file' asks.
+    """
+    raw = (user_text or "").strip()
+    low = raw.lower()
+    pending = _load_pending_file_pick()
+
+    if pending:
+        if low in ("cancel", "no", "nope", "illai", "illa", "venaam", "skip"):
+            clear_pending_file_pick()
+            return True, f"{call_me}, cancelled opening any file."
+
+        # Numeric pick: "1", "2", "open 1", "option 2"
+        m_num = re.match(r"^(?:open\s+|option\s+|number\s+)?(\d+)$", low)
+        if m_num:
+            idx = int(m_num.group(1)) - 1
+            if 0 <= idx < len(pending):
+                chosen = pending[idx]
+                clear_pending_file_pick()
+                if os.path.exists(chosen["path"]):
+                    return True, open_system_item(chosen["path"], call_me=call_me)
+                return True, f"{call_me}, '{chosen['name']}' is no longer on disk."
+
+        # Ordinal / confirmation pick
+        if low in ("yes", "yeah", "yep", "yup", "ok", "okay", "sure", "ithu", "ithuva", "ithu thaan", "athu", "athu thaan", "athan", "open it", "first", "first one", "1st"):
+            chosen = pending[0]
+            clear_pending_file_pick()
+            if os.path.exists(chosen["path"]):
+                return True, open_system_item(chosen["path"], call_me=call_me)
+            return True, f"{call_me}, '{chosen['name']}' is no longer on disk."
+        if low in ("second", "second one", "2nd") and len(pending) >= 2:
+            chosen = pending[1]
+            clear_pending_file_pick()
+            return True, open_system_item(chosen["path"], call_me=call_me)
+
+        # Filename fragment match against pending suggestions
+        for item in pending:
+            if item["name"].lower() in low or (len(low) >= 3 and low in item["name"].lower()):
+                clear_pending_file_pick()
+                return True, open_system_item(item["path"], call_me=call_me)
+
+    if _is_contextual_file_open_query(low):
+        return True, resolve_and_open_contextual_file(raw, call_me=call_me)
+
+    return False, ""
+
+
+def resolve_and_open_contextual_file(user_text: str, call_me: str = "Sir") -> str:
+    """
+    Infers which file the user is referring to from the latest chat discussion.
+    Opens immediately when unambiguous; suggests candidates and asks confirmation if doubtful.
+    """
+    candidates = _resolve_files_from_recent_discussion(user_text, limit=4)
+
+    if not candidates:
+        fallback = _resolve_recent_generated_file(prefer_qr=("qr" in (user_text or "").lower()))
+        if fallback and os.path.exists(fallback):
+            bname = os.path.basename(fallback)
+            _save_pending_file_pick([{"path": fallback, "name": bname, "turns_ago": 99, "score": 1}])
+            return (
+                f"{call_me}, I didn't find an exact file path in our last messages — "
+                f"did you mean **{bname}**?\nReply **yes** (or **1**) to open it, or tell me the file name."
+            )
+        return f"{call_me}, I couldn't find any recent file in our chat discussion. Please share the file name or path."
+
+    top = candidates[0]
+    has_clue = any(k in (user_text or "").lower() for k in ("qr", "screenshot", "image", "pdf", "code", "python", "html", "note"))
+
+    # Unambiguous winner: single recent file (<=3 turns ago), or clear topic-clue winner, or immediate previous turn while #2 is old
+    is_clear_winner = (
+        (len(candidates) == 1 and top["turns_ago"] <= 3)
+        or (has_clue and (len(candidates) == 1 or top["score"] >= candidates[1]["score"] + 15))
+        or (len(candidates) > 1 and top["turns_ago"] <= 1 and candidates[1]["turns_ago"] >= 4)
+    )
+    if is_clear_winner:
+        clear_pending_file_pick()
+        return open_system_item(top["path"], call_me=call_me)
+
+    # Doubt / multiple recent files (or single older file): suggest cleanly from context
+    suggestions = candidates[:3]
+    _save_pending_file_pick(suggestions)
+    if len(suggestions) == 1:
+        item = suggestions[0]
+        return (
+            f"{call_me}, from our recent discussion ({item['turns_ago']} messages ago), "
+            f"did you mean **{item['name']}**?\nReply **yes** (or **1**) to open it, or tell me another file name."
+        )
+
+    lines = [
+        f"  [{i + 1}] {c['name']}  ({ 'last message' if c['turns_ago'] <= 1 else str(c['turns_ago']) + ' msgs ago' })"
+        for i, c in enumerate(suggestions)
+    ]
+    return (
+        f"{call_me}, I found a few files in our recent discussion — did you mean one of these?\n"
+        + "\n".join(lines)
+        + "\nReply **1**, **2**, etc. (or the file name) to open it."
+    )
 
 
 def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, str]:
@@ -2536,17 +2730,14 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
             return True, close_active_window("active", call_me=call_me)
         return True, close_app(app_to_close, call_me=call_me)
 
-    # 22. Open File or Folder (including contextual "open the file" / "open the qr file" / "open last file")
+    # 22. Open File or Folder (context-aware across recent chat history with doubt suggestion)
     open_file_match = re.search(r"^(?:please\s+)?open\s+(?:the\s+)?(?:file\s+)?([^\n]+)$", user_text.strip(), re.IGNORECASE)
     if open_file_match:
         target_item = open_file_match.group(1).strip()
         clean_item = target_item.lower()
 
-        if clean_item in ("file", "the file", "this file", "that file", "last file", "recent file", "created file", "qr file", "the qr file", "generated file", "image", "the image", "the screenshot", "last screenshot"):
-            recent_path = _resolve_recent_generated_file(prefer_qr=("qr" in clean_item))
-            if recent_path and os.path.exists(recent_path):
-                return True, open_system_item(recent_path, call_me=call_me)
-            return True, f"{call_me}, no recently created or generated file was found on disk."
+        if _is_contextual_file_open_query(user_text) or clean_item in ("file", "the file", "this file", "that file", "last file", "recent file", "created file", "saved file", "qr file", "the qr file", "generated file", "image", "the image", "the screenshot", "last screenshot", "document", "the document"):
+            return True, resolve_and_open_contextual_file(user_text, call_me=call_me)
 
         if clean_item not in ("app", "the app", "it", "that", "this", "terminal", "cmd", "browser") and clean_item not in APP_ALIASES and clean_item not in APP_COMMANDS:
             resolved = resolve_path(target_item)

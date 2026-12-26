@@ -689,7 +689,11 @@ class DynamicIslandApp:
                 if self.state_mode == "idle" and now_f and not self.is_expanded:
                     self.idle_canvas.itemconfig(self.idle_sub_id, text=f"{now_f['title'][:22]}")
 
-            self.root.after(0, _apply)
+            if not self._stop_all.is_set():
+                try:
+                    self.root.after(0, _apply)
+                except RuntimeError:
+                    pass
 
         threading.Thread(target=_worker, daemon=True).start()
 

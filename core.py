@@ -1829,6 +1829,12 @@ def check_deterministic_intent(user_text: str, call_me: str = "Sir") -> Tuple[bo
     if is_fu:
         return True, fu_cat, fu_tool, fu_res
 
+    # 0.00b Contextual Recent File Confirmation / Doubt Follow-up ("yes", "1", "open the file", etc.)
+    from tools import handle_contextual_file_followup
+    is_file_fu, file_fu_res = handle_contextual_file_followup(cleaned, call_me=call_me)
+    if is_file_fu:
+        return True, "file_system", "contextual_file_open", file_fu_res
+
     # 0.0 Direct WhatsApp Messaging Intent (English & Tanglish)
     is_wa, wa_cat, wa_tool, wa_res = handle_direct_whatsapp(cleaned, call_me)
     if is_wa:
