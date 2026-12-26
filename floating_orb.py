@@ -32,6 +32,7 @@ import urllib.request
 import uuid
 import wave
 import webbrowser
+from collections import deque
 from typing import Any, Dict, List, Optional, Tuple
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -479,6 +480,17 @@ document.getElementById('togglePillBtn').addEventListener('click', (e) => {{
   e.stopPropagation();
   window.pywebview.api.toggle_expand();
 }});
+(function () {{
+  const bar = document.getElementById('idleBar');
+  let downX = 0, downY = 0;
+  bar.addEventListener('mousedown', (e) => {{ downX = e.screenX; downY = e.screenY; }});
+  bar.addEventListener('mouseup', (e) => {{
+    if (e.target && e.target.id === 'togglePillBtn') return;
+    if (Math.abs(e.screenX - downX) <= 5 && Math.abs(e.screenY - downY) <= 5) {{
+      window.pywebview.api.toggle_expand();
+    }}
+  }});
+}})();
 document.getElementById('idleBar').addEventListener('dblclick', () => window.pywebview.api.open_hud());
 document.getElementById('collapseBtn').addEventListener('click', () => window.pywebview.api.set_expanded(false));
 document.getElementById('hudBtn').addEventListener('click', () => window.pywebview.api.open_hud());
@@ -524,6 +536,36 @@ document.getElementById('copyReplyBtn').addEventListener('click', () => {{
 document.getElementById('speakReplyBtn').addEventListener('click', () => {{
   if (lastReply) window.pywebview.api.speak_text(lastReply);
 }});
+
+setInterval(async () => {{
+  try {{
+    if (!window.pywebview || !window.pywebview.api || !window.pywebview.api.drain_events) return;
+    const evs = await window.pywebview.api.drain_events();
+    if (!Array.isArray(evs) || !evs.length) return;
+    for (const ev of evs) {{
+      if (ev.type === 'expand') {{
+        setExpandedUI(!!ev.expanded);
+        if (ev.resize && window.pywebview.api.apply_window_bounds) {{
+          window.pywebview.api.apply_window_bounds(!!ev.expanded);
+        }}
+      }} else if (ev.type === 'status') {{
+        setStatusState(ev.mode || '', ev.sub || '');
+      }} else if (ev.type === 'context') {{
+        updateContextSummary(ev.frames || []);
+      }} else if (ev.type === 'result') {{
+        showResult(ev.meta || 'KIRAHT AI', ev.text || '');
+      }} else if (ev.type === 'engine') {{
+        document.getElementById('engineBtn').textContent = ev.tag || 'AUTO';
+      }} else if (ev.type === 'mic') {{
+        document.getElementById('micBtn').classList.toggle('recording', !!ev.recording);
+      }} else if (ev.type === 'prompt_fill') {{
+        document.getElementById('promptInput').value = ev.text || '';
+      }} else if (ev.type === 'copied') {{
+        document.getElementById('replyMeta').textContent = '✓ COPIED TO CLIPBOARD';
+      }}
+    }}
+  }} catch (e) {{}}
+}}, 180);
 </script>
 </body>
 </html>"""
@@ -533,11 +575,23 @@ class _IslandBridgeAPI:
     def __init__(self, app: "DynamicIslandApp"):
         self.app = app
 
+    def drain_events(self) -> List[Dict[str, Any]]:
+        return self.app._drain_ui_events()
+
+    def apply_window_bounds(self, show: bool) -> None:
+        self.app.apply_window_bounds(bool(show))
+
     def toggle_expand(self) -> None:
-        self.app.set_expanded(not self.app.is_expanded)
+        next_state = not self.app.is_expanded
+        self.app.is_expanded = next_state
+        self.app.apply_window_bounds(next_state)
+        self.app._push_ui_event({"type": "expand", "expanded": next_state, "resize": False})
 
     def set_expanded(self, show: bool) -> None:
-        self.app.set_expanded(bool(show))
+        next_state = bool(show)
+        self.app.is_expanded = next_state
+        self.app.apply_window_bounds(next_state)
+        self.app._push_ui_event({"type": "expand", "expanded": next_state, "resize": False})
 
     def open_hud(self) -> None:
         self.app._open_full_hud()
@@ -563,12 +617,47 @@ class _IslandBridgeAPI:
             r.clipboard_append(txt)
             r.update()
             r.destroy()
-            self.app._eval_js("document.getElementById('replyMeta').textContent = '✓ COPIED TO CLIPBOARD';")
+            self.app._push_ui_event({"type": "copied"})
         except Exception:
             pass
 
     def speak_text(self, txt: str) -> None:
         threading.Thread(target=self.app._speak_reply, args=(txt,), daemon=True).start()
+
+
+def _spawn_click_through_highlight(x: int, y: int, label: str = "TARGET") -> None:
+    """Renders a 1.6s Win32 WS_EX_TRANSPARENT click-through reticle around (x, y)."""
+    def _worker():
+        try:
+            import tkinter as tk
+            size = 96
+            root = tk.Tk()
+            root.overrideredirect(True)
+            root.attributes("-topmost", True)
+            root.configure(bg="#010203")
+            if sys.platform == "win32":
+                root.attributes("-transparentcolor", "#010203")
+            sw = root.winfo_screenwidth()
+            sh = root.winfo_screenheight()
+            rx = max(0, min(int(x) - size // 2, sw - size))
+            ry = max(0, min(int(y) - size // 2, sh - size))
+            root.geometry(f"{size}x{size}+{rx}+{ry}")
+            root.update_idletasks()
+            if sys.platform == "win32" and _user32:
+                hwnd = root.winfo_id()
+                cur = _user32.GetWindowLongW(hwnd, -20)
+                _user32.SetWindowLongW(hwnd, -20, cur | 0x00080000 | 0x00000020)
+            c = tk.Canvas(root, width=size, height=size, bg="#010203", highlightthickness=0, bd=0)
+            c.pack(fill="both", expand=True)
+            c.create_oval(10, 10, size - 10, size - 10, outline="#00f3ff", width=3)
+            c.create_oval(24, 24, size - 24, size - 24, outline="#ff3366", width=2)
+            c.create_text(size // 2, size - 8, text=label[:16], fill="#00f3ff", font=("Consolas", 8, "bold"))
+            root.after(1600, root.destroy)
+            root.mainloop()
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, daemon=True).start()
 
 
 class DynamicIslandApp:
@@ -590,6 +679,8 @@ class DynamicIslandApp:
         self.current_model = "gemini-3.1-flash-lite"
         self.window = None
         self.hwnd: int = 0
+        self._ui_events: deque = deque(maxlen=64)
+        self._ui_lock = threading.Lock()
 
         if sys.platform == "win32" and _user32:
             self.screen_w = int(_user32.GetSystemMetrics(0) or 1920)
@@ -600,13 +691,17 @@ class DynamicIslandApp:
         self.idle_x = max(12, (self.screen_w - self.IDLE_WIDTH) // 2)
         self.idle_y = 8
 
-    def _eval_js(self, script: str) -> None:
-        if self.window is None:
-            return
-        try:
-            self.window.evaluate_js(script)
-        except Exception:
-            pass
+    def _push_ui_event(self, payload: Dict[str, Any]) -> None:
+        with self._ui_lock:
+            self._ui_events.append(payload)
+
+    def _drain_ui_events(self) -> List[Dict[str, Any]]:
+        with self._ui_lock:
+            if not self._ui_events:
+                return []
+            items = list(self._ui_events)
+            self._ui_events.clear()
+            return items
 
     def _resolve_hwnd(self) -> int:
         if not self.hwnd and sys.platform == "win32" and _user32:
@@ -614,12 +709,20 @@ class DynamicIslandApp:
         return self.hwnd
 
     def set_expanded(self, show: bool) -> None:
+        """Thread-safe expand/collapse scheduler (marshals resize/DOM via JS UI loop)."""
         self.is_expanded = bool(show)
+        self._push_ui_event({"type": "expand", "expanded": self.is_expanded, "resize": True})
+        if self.is_expanded:
+            self._refresh_context_pills_async()
+            self._sync_model_status_async()
+
+    def apply_window_bounds(self, show: bool) -> None:
+        """Resizes, centers, rounds corners, and brings Dynamic Island to foreground."""
         if self.window is None:
             return
-        w = self.EXPANDED_WIDTH if self.is_expanded else self.IDLE_WIDTH
-        h = self.EXPANDED_HEIGHT if self.is_expanded else self.IDLE_HEIGHT
-        r = 32 if self.is_expanded else 46
+        w = self.EXPANDED_WIDTH if show else self.IDLE_WIDTH
+        h = self.EXPANDED_HEIGHT if show else self.IDLE_HEIGHT
+        r = 32 if show else 46
         x = max(12, (self.screen_w - w) // 2)
         y = 8
         try:
@@ -629,10 +732,9 @@ class DynamicIslandApp:
             hwnd = self._resolve_hwnd()
             if hwnd:
                 _apply_round_rgn_and_capture_excl(hwnd, w, h, r)
-                if self.is_expanded:
+                if show:
                     _force_window_foreground(hwnd)
-            self._eval_js(f"setExpandedUI({'true' if self.is_expanded else 'false'});")
-            if self.is_expanded:
+            if show:
                 self._refresh_context_pills_async()
                 self._sync_model_status_async()
         except Exception:
@@ -650,8 +752,7 @@ class DynamicIslandApp:
                     frames = get_screen_watcher().get_frames_summary()
                 except Exception:
                     frames = []
-            js_frames = json.dumps(frames)
-            self._eval_js(f"updateContextSummary({js_frames});")
+            self._push_ui_event({"type": "context", "frames": frames})
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -670,7 +771,7 @@ class DynamicIslandApp:
                 self.current_engine = eng
                 self.current_model = str(data.get("active_model") or "qwen2.5:3b")
                 tag = "LOCAL" if eng == "ollama" else ("CLOUD" if eng == "gemini" else "AUTO")
-                self._eval_js(f"document.getElementById('engineBtn').textContent = {json.dumps(tag)};")
+                self._push_ui_event({"type": "engine", "tag": tag})
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -693,7 +794,7 @@ class DynamicIslandApp:
                 except Exception:
                     self.current_engine = nxt
             tag = "LOCAL" if self.current_engine == "ollama" else ("CLOUD" if self.current_engine == "gemini" else "AUTO")
-            self._eval_js(f"document.getElementById('engineBtn').textContent = {json.dumps(tag)};")
+            self._push_ui_event({"type": "engine", "tag": tag})
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -711,7 +812,6 @@ class DynamicIslandApp:
         q = (prompt or "").strip() or "Diagnose what is visible on this screen: explain key context, any errors, and exact next actions."
 
         def _worker():
-            # Notice: NO withdraw/hiding needed — WDA_EXCLUDEFROMCAPTURE already keeps Island out of captures!
             ok, res = _http_json(
                 "POST",
                 "/api/vision/screen",
@@ -732,9 +832,10 @@ class DynamicIslandApp:
             reply = str(res.get("reply") or "Screen analyzed, Sir.").strip()
             meta = f"👁️ {res.get('frame_label') or slot.upper()}"
             self.is_busy = False
-            self._eval_js(f"setStatusState('done', 'VISION READY'); showResult({json.dumps(meta)}, {json.dumps(reply)});")
+            self._push_ui_event({"type": "status", "mode": "done", "sub": "VISION READY"})
+            self._push_ui_event({"type": "result", "meta": meta, "text": reply})
             self._refresh_context_pills_async()
-            threading.Timer(2.0, lambda: self._eval_js("setStatusState('', 'READY');")).start()
+            threading.Timer(2.0, lambda: self._push_ui_event({"type": "status", "mode": "", "sub": "READY"})).start()
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -742,7 +843,6 @@ class DynamicIslandApp:
         clean = (prompt or "").strip()
         if not clean or self.is_busy:
             return
-        # If user asks about screen / previous screen from Island, route with frame slot
         low = clean.lower()
         if slot in ("prev", "now") and any(w in low for w in ("screen", "window", "error", "this", "what", "explain", "enna")):
             self._trigger_screen_vision_async(clean, slot=slot)
@@ -776,8 +876,9 @@ class DynamicIslandApp:
                 reply_text = "Done, Sir."
 
             self.is_busy = False
-            self._eval_js(f"setStatusState('done', 'READY'); showResult('KIRAHT AI', {json.dumps(reply_text)});")
-            threading.Timer(1.8, lambda: self._eval_js("setStatusState('', 'READY');")).start()
+            self._push_ui_event({"type": "status", "mode": "done", "sub": "READY"})
+            self._push_ui_event({"type": "result", "meta": "KIRAHT AI", "text": reply_text})
+            threading.Timer(1.8, lambda: self._push_ui_event({"type": "status", "mode": "", "sub": "READY"})).start()
             if from_voice:
                 self._speak_reply(reply_text)
 
@@ -804,11 +905,9 @@ class DynamicIslandApp:
             return
         self.is_recording = True
         self._voice_stop_event.clear()
-        self._eval_js(
-            "document.getElementById('micBtn').classList.add('recording');"
-            "setStatusState('listening', 'LISTENING...');"
-            "showResult('🎙️ LISTENING...', 'Speak clearly into your microphone (click 🎙️ again to stop early)...');"
-        )
+        self._push_ui_event({"type": "mic", "recording": True})
+        self._push_ui_event({"type": "status", "mode": "listening", "sub": "LISTENING..."})
+        self._push_ui_event({"type": "result", "meta": "🎙️ LISTENING...", "text": "Speak clearly into your microphone (click 🎙️ again to stop early)..."})
         threading.Thread(target=self._record_and_transcribe_worker, args=(slot,), daemon=True).start()
 
     def _record_and_transcribe_worker(self, slot: str = "auto") -> None:
@@ -848,7 +947,6 @@ class DynamicIslandApp:
                     if self._voice_stop_event.is_set() or self._stop_all.is_set():
                         break
                     data = stream.read(chunk, exception_on_overflow=False)
-                    # Discard first 2 hardware warmup chunks
                     if idx < 2:
                         continue
                     frames.append(data)
@@ -885,15 +983,15 @@ class DynamicIslandApp:
             err_msg = str(exc)
 
         self.is_recording = False
-        self._eval_js("document.getElementById('micBtn').classList.remove('recording');")
+        self._push_ui_event({"type": "mic", "recording": False})
 
         if not wav_bytes:
-            self._eval_js(
-                f"setStatusState('', 'READY'); showResult('NO AUDIO', {json.dumps(err_msg or 'No microphone signal detected. Try speaking closer.')});"
-            )
+            self._push_ui_event({"type": "status", "mode": "", "sub": "READY"})
+            self._push_ui_event({"type": "result", "meta": "NO AUDIO", "text": err_msg or "No microphone signal detected. Try speaking closer."})
             return
 
-        self._eval_js("setStatusState('thinking', 'TRANSCRIBING...'); showResult('TRANSCRIBING...', 'Recognizing English / Tamil speech...');")
+        self._push_ui_event({"type": "status", "mode": "thinking", "sub": "TRANSCRIBING..."})
+        self._push_ui_event({"type": "result", "meta": "TRANSCRIBING...", "text": "Recognizing English / Tamil speech..."})
         ok, text = _upload_wav_for_transcription(wav_bytes, lang="auto")
         if not ok or not text:
             try:
@@ -906,10 +1004,11 @@ class DynamicIslandApp:
                 text = ""
 
         if text:
-            self._eval_js(f"document.getElementById('promptInput').value = {json.dumps(text)};")
+            self._push_ui_event({"type": "prompt_fill", "text": text})
             self._submit_prompt_async(text, slot=slot, from_voice=True)
         else:
-            self._eval_js("setStatusState('', 'READY'); showResult('DID NOT CATCH THAT', 'No clear speech transcribed — please try again.');")
+            self._push_ui_event({"type": "status", "mode": "", "sub": "READY"})
+            self._push_ui_event({"type": "result", "meta": "DID NOT CATCH THAT", "text": "No clear speech transcribed — please try again."})
 
     def _start_ipc_server(self) -> None:
         def _ipc_worker():
@@ -925,13 +1024,21 @@ class DynamicIslandApp:
                     except socket.timeout:
                         continue
                     with conn:
-                        cmd_raw = conn.recv(256).decode("utf-8", errors="ignore").strip().upper()
+                        raw = conn.recv(256).decode("utf-8", errors="ignore").strip()
+                        cmd_raw = raw.upper()
                         if cmd_raw == "TOGGLE":
                             self.set_expanded(not self.is_expanded)
                         elif cmd_raw in ("SHOW", "FOCUS"):
                             self.set_expanded(True)
                         elif cmd_raw == "HIDE":
                             self.set_expanded(False)
+                        elif cmd_raw.startswith("HIGHLIGHT "):
+                            parts = raw.split(None, 3)
+                            if len(parts) >= 3:
+                                try:
+                                    _spawn_click_through_highlight(int(parts[1]), int(parts[2]), parts[3] if len(parts) > 3 else "TARGET")
+                                except ValueError:
+                                    pass
             except Exception:
                 pass
             finally:

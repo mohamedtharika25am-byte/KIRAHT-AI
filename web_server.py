@@ -62,6 +62,15 @@ if os.path.exists(SCREENSHOTS_DIR):
     app.mount("/screenshots", StaticFiles(directory=SCREENSHOTS_DIR), name="screenshots")
 
 
+@app.on_event("startup")
+async def _startup_screen_watcher():
+    try:
+        from screen_brain import start_screen_watcher
+        start_screen_watcher()
+    except Exception:
+        pass
+
+
 # Quick Action request schema
 class QuickActionRequest(BaseModel):
     action: str
