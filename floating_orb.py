@@ -573,40 +573,41 @@ setInterval(async () => {{
 
 class _IslandBridgeAPI:
     def __init__(self, app: "DynamicIslandApp"):
-        self.app = app
+        # Leading underscore prevents pywebview js_api from introspecting window COM objects
+        self._app = app
 
     def drain_events(self) -> List[Dict[str, Any]]:
-        return self.app._drain_ui_events()
+        return self._app._drain_ui_events()
 
     def apply_window_bounds(self, show: bool) -> None:
-        self.app.apply_window_bounds(bool(show))
+        self._app.apply_window_bounds(bool(show))
 
     def toggle_expand(self) -> None:
-        next_state = not self.app.is_expanded
-        self.app.is_expanded = next_state
-        self.app.apply_window_bounds(next_state)
-        self.app._push_ui_event({"type": "expand", "expanded": next_state, "resize": False})
+        next_state = not self._app.is_expanded
+        self._app.is_expanded = next_state
+        self._app.apply_window_bounds(next_state)
+        self._app._push_ui_event({"type": "expand", "expanded": next_state, "resize": False})
 
     def set_expanded(self, show: bool) -> None:
         next_state = bool(show)
-        self.app.is_expanded = next_state
-        self.app.apply_window_bounds(next_state)
-        self.app._push_ui_event({"type": "expand", "expanded": next_state, "resize": False})
+        self._app.is_expanded = next_state
+        self._app.apply_window_bounds(next_state)
+        self._app._push_ui_event({"type": "expand", "expanded": next_state, "resize": False})
 
     def open_hud(self) -> None:
-        self.app._open_full_hud()
+        self._app._open_full_hud()
 
     def cycle_engine(self) -> None:
-        self.app._cycle_engine()
+        self._app._cycle_engine()
 
     def ask_prompt(self, prompt: str, slot: str = "auto") -> None:
-        self.app._submit_prompt_async(prompt, slot=slot, from_voice=False)
+        self._app._submit_prompt_async(prompt, slot=slot, from_voice=False)
 
     def see_screen(self, prompt: str = "", slot: str = "auto") -> None:
-        self.app._trigger_screen_vision_async(prompt, slot=slot)
+        self._app._trigger_screen_vision_async(prompt, slot=slot)
 
     def toggle_voice(self, slot: str = "auto") -> None:
-        self.app._toggle_voice_capture(slot=slot)
+        self._app._toggle_voice_capture(slot=slot)
 
     def copy_text(self, txt: str) -> None:
         try:
@@ -617,12 +618,12 @@ class _IslandBridgeAPI:
             r.clipboard_append(txt)
             r.update()
             r.destroy()
-            self.app._push_ui_event({"type": "copied"})
+            self._app._push_ui_event({"type": "copied"})
         except Exception:
             pass
 
     def speak_text(self, txt: str) -> None:
-        threading.Thread(target=self.app._speak_reply, args=(txt,), daemon=True).start()
+        threading.Thread(target=self._app._speak_reply, args=(txt,), daemon=True).start()
 
 
 def _spawn_click_through_highlight(x: int, y: int, label: str = "TARGET") -> None:
