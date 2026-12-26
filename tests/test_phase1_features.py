@@ -117,11 +117,15 @@ class TestPhase1Features(unittest.TestCase):
         self.assertEqual(global_hotkeys.VK_SPACE, 0x20)
         self.assertTrue(hasattr(global_hotkeys, "HK_ORB_ALT_SPACE"))
 
-        # Verify slim DPI-aware DynamicIslandApp builds & morphs cleanly (idle <-> compact bar <-> reply tray)
+        # Verify slim DPI-aware DynamicIslandApp builds, morphs & debounces rapid double-toggle
         with patch.object(floating_orb.DynamicIslandApp, "_start_ipc_server", return_value=None), \
              patch.object(floating_orb.DynamicIslandApp, "_start_hotkey_listener", return_value=None):
             island = floating_orb.DynamicIslandApp(start_expanded=False)
-            island.set_expanded(True)
+            self.assertTrue(island.request_toggle())
+            self.assertTrue(island.is_expanded)
+            # Immediate 2nd toggle within 0.45s must be debounced (stays open, no flicker!)
+            self.assertFalse(island.request_toggle())
+            self.assertTrue(island.is_expanded)
             island._show_reply_tray("Ready.")
             island.set_expanded(False)
             island.shutdown()

@@ -261,9 +261,9 @@ class DynamicIslandApp:
     - With reply strip: 540x186 physical px
     """
 
-    IDLE_WIDTH = 280
-    IDLE_HEIGHT = 46
-    BAR_WIDTH = 540
+    IDLE_WIDTH = 340
+    IDLE_HEIGHT = 48
+    BAR_WIDTH = 560
     BAR_HEIGHT = 58
     REPLY_HEIGHT = 186
 
@@ -290,6 +290,8 @@ class DynamicIslandApp:
         self._drag_start: Optional[Tuple[int, int]] = None
         self._win_origin: Optional[Tuple[int, int]] = None
         self._was_dragged = False
+        self._toggle_lock = threading.Lock()
+        self._last_toggle_ts = 0.0
         self.custom_x: Optional[int] = None
         self.custom_y: int = 8
 
@@ -297,7 +299,7 @@ class DynamicIslandApp:
         self._build_command_bar()
         self._build_context_menu()
 
-        self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, 46)
+        self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, 48)
         self.root.bind("<Control-k>", self._on_ctrl_k)
         self.root.bind("<Control-K>", self._on_ctrl_k)
         self._start_ipc_server()
@@ -349,25 +351,25 @@ class DynamicIslandApp:
         self.idle_canvas.create_image(0, 0, image=self.pill_bg_photo, anchor="nw")
 
         self.ring_oval = self.idle_canvas.create_oval(
-            8, 6, 40, 38, outline=STATE_COLORS["idle"], width=2, fill="#040b1c"
+            10, 7, 42, 39, outline=STATE_COLORS["idle"], width=2, fill="#040b1c"
         )
         self.ring_arc = self.idle_canvas.create_arc(
-            6, 4, 42, 40, start=0, extent=115, style="arc", outline="#ffffff", width=2
+            8, 5, 44, 41, start=0, extent=115, style="arc", outline="#ffffff", width=2
         )
         self.logo_photo = self._load_circular_logo(28)
         if self.logo_photo:
-            self.idle_canvas.create_image(24, 22, image=self.logo_photo)
+            self.idle_canvas.create_image(26, 23, image=self.logo_photo)
         else:
-            self.idle_canvas.create_text(24, 22, text="K", fill="#00f3ff", font=("Segoe UI", 12, "bold"))
+            self.idle_canvas.create_text(26, 23, text="K", fill="#00f3ff", font=("Segoe UI", -15, "bold"))
 
         self.idle_canvas.create_text(
-            52, 23, text="KIRAHT", fill="#ffffff", anchor="w", font=("Segoe UI", 10, "bold")
+            54, 24, text="KIRAHT", fill="#ffffff", anchor="w", font=("Segoe UI", -15, "bold")
         )
         self.idle_sub_id = self.idle_canvas.create_text(
-            122, 23, text="• READY", fill="#00f3ff", anchor="w", font=("Consolas", 9, "bold")
+            122, 24, text="• READY", fill="#00f3ff", anchor="w", font=("Consolas", -13, "bold")
         )
-        self.idle_canvas.create_rectangle(198, 11, 268, 35, fill="#0c234d", outline="#00f3ff", width=1)
-        self.idle_canvas.create_text(233, 23, text="Alt+Space", fill="#93c5fd", font=("Consolas", 8, "bold"))
+        self.idle_canvas.create_rectangle(224, 11, 324, 37, fill="#0c234d", outline="#00f3ff", width=1)
+        self.idle_canvas.create_text(274, 24, text="Alt+Space", fill="#93c5fd", font=("Consolas", -12, "bold"))
 
         self.idle_canvas.bind("<ButtonPress-1>", self._on_press)
         self.idle_canvas.bind("<B1-Motion>", self._on_drag)
@@ -532,6 +534,16 @@ class DynamicIslandApp:
         self.entry.icursor("end")
         return "break"
 
+    def request_toggle(self) -> bool:
+        """Debounced single-toggle gate preventing multi-listener open/close flicker."""
+        now = time.monotonic()
+        with self._toggle_lock:
+            if (now - self._last_toggle_ts) < 0.45:
+                return False
+            self._last_toggle_ts = now
+        self.set_expanded(not self.is_expanded)
+        return True
+
     def set_expanded(self, show: bool) -> None:
         self.root.deiconify()
         self.is_expanded = bool(show)
@@ -541,12 +553,12 @@ class DynamicIslandApp:
             self.drawer_outer.pack(fill="both", expand=True)
             self._place_window(self.BAR_WIDTH, self.BAR_HEIGHT, 44)
             _force_window_foreground(self.root.winfo_id())
-            self.entry.focus_force()
+            self.root.after(25, self.entry.focus_force)
             self.entry.icursor("end")
         else:
             self.drawer_outer.pack_forget()
             self.idle_frame.pack(fill="both", expand=True)
-            self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, 46)
+            self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, 48)
 
     def set_state(self, mode: str, sub: str = "") -> None:
         if mode in STATE_COLORS:
@@ -843,8 +855,10 @@ class DynamicIslandApp:
                     with conn:
                         raw = conn.recv(256).decode("utf-8", errors="ignore").strip()
                         cmd_raw = raw.upper()
-                        if cmd_raw == "TOGGLE":
-                            self.root.after(0, lambda: self.set_expanded(not self.is_expanded))
+                        if cmd_raw == "PING":
+                            conn.sendall(b"PONG\n")
+                        elif cmd_raw == "TOGGLE":
+                            self.root.after(0, self.request_toggle)
                         elif cmd_raw in ("SHOW", "FOCUS"):
                             self.root.after(0, lambda: self.set_expanded(True))
                         elif cmd_raw == "HIDE":
@@ -870,6 +884,18 @@ class DynamicIslandApp:
         if sys.platform != "win32" or not _user32:
             return
 
+        def _fallback_poller():
+            while not self._stop_all.is_set():
+                try:
+                    alt_down = bool(_user32.GetAsyncKeyState(VK_MENU) & 0x8000)
+                    space_down = bool(_user32.GetAsyncKeyState(VK_SPACE) & 0x8000)
+                    if alt_down and space_down:
+                        self.root.after(0, self.request_toggle)
+                        time.sleep(0.45)
+                except Exception:
+                    pass
+                time.sleep(0.05)
+
         def _win32_hotkey_loop():
             registered = False
             try:
@@ -878,11 +904,15 @@ class DynamicIslandApp:
                     msg = wintypes.MSG()
                     while not self._stop_all.is_set() and _user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                         if msg.message == WM_HOTKEY and msg.wParam == HK_ALT_SPACE:
-                            self.root.after(0, lambda: self.set_expanded(not self.is_expanded))
+                            self.root.after(0, self.request_toggle)
                         _user32.TranslateMessage(ctypes.byref(msg))
                         _user32.DispatchMessageW(ctypes.byref(msg))
+                else:
+                    # Only activate poller if OS RegisterHotKey failed
+                    _fallback_poller()
             except Exception:
-                pass
+                if not registered:
+                    _fallback_poller()
             finally:
                 if registered:
                     try:
@@ -890,22 +920,7 @@ class DynamicIslandApp:
                     except Exception:
                         pass
 
-        def _fallback_poller():
-            last_hit = 0.0
-            while not self._stop_all.is_set():
-                try:
-                    alt_down = bool(_user32.GetAsyncKeyState(VK_MENU) & 0x8000)
-                    space_down = bool(_user32.GetAsyncKeyState(VK_SPACE) & 0x8000)
-                    if alt_down and space_down and (time.time() - last_hit > 0.45):
-                        last_hit = time.time()
-                        self.root.after(0, lambda: self.set_expanded(not self.is_expanded))
-                        time.sleep(0.35)
-                except Exception:
-                    pass
-                time.sleep(0.06)
-
         threading.Thread(target=_win32_hotkey_loop, daemon=True).start()
-        threading.Thread(target=_fallback_poller, daemon=True).start()
 
     def shutdown(self) -> None:
         self._stop_all.set()

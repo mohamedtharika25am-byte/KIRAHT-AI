@@ -254,19 +254,21 @@ def _trigger_global_diag():
 
 
 def _trigger_orb_toggle():
-    """Toggles or launches the Floating Skydive-Style KIRAHT Orb via Alt+Space."""
+    """Launches the Floating Pill ONLY if it isn't already running (avoids double-toggle race)."""
     global _last_trigger_time
     with _trigger_lock:
         now = time.time()
-        if now - _last_trigger_time < 0.45:
+        if now - _last_trigger_time < 0.5:
             return
         _last_trigger_time = now
 
     _attach_thread_to_input_desktop()
     try:
         from floating_orb import send_orb_ipc_command, launch_orb_process
-        if not send_orb_ipc_command("TOGGLE"):
-            launch_orb_process(expanded=True)
+        if send_orb_ipc_command("PING"):
+            # Floating pill already owns Alt+Space via RegisterHotKey; do not double-toggle
+            return
+        launch_orb_process(expanded=True)
     except Exception as e:
         print(f"[!] Floating Orb Alt+Space trigger error: {e}")
 
@@ -297,8 +299,14 @@ def _poller_worker(stop_evt: threading.Event):
             space = _is_down(VK_SPACE)
 
             if alt and space and not ctrl and not shift and not win:
-                threading.Thread(target=_trigger_orb_toggle, daemon=True).start()
-                time.sleep(0.45)
+                # Only launch if floating_orb isn't already active
+                try:
+                    from floating_orb import send_orb_ipc_command
+                    if not send_orb_ipc_command("PING", timeout=0.12):
+                        threading.Thread(target=_trigger_orb_toggle, daemon=True).start()
+                except Exception:
+                    pass
+                time.sleep(0.5)
             elif f9 or (win and shift and k) or (ctrl and alt and k) or (ctrl and shift and k):
                 threading.Thread(target=_bring_hud_to_front, daemon=True).start()
                 time.sleep(0.4)
@@ -339,8 +347,6 @@ def _hotkey_worker(ready_evt: threading.Event):
         (HK_SCREEN_CA, MOD_CONTROL | MOD_ALT, VK_S, "Ctrl+Alt+S (Screenshot)"),
         (HK_SCREEN_CS, MOD_CONTROL | MOD_SHIFT, VK_S, "Ctrl+Shift+S (Screenshot)"),
         (HK_SCREEN_WA, MOD_WIN | MOD_ALT, VK_S, "Win+Alt+S (Screenshot)"),
-
-        (HK_ORB_ALT_SPACE, MOD_ALT | MOD_NOREPEAT, VK_SPACE, "Alt+Space (Floating Orb)"),
     ]
 
     active_ids = []
