@@ -1887,7 +1887,8 @@
 
   if (chatInput) {
     const SLASH_COMMANDS = [
-      { cmd: '/screen ', desc: 'Freefall Screen Vision: inspect active screen', run: 'fill' },
+      { cmd: '/screen ', desc: 'Current Screen Vision: inspect active screen', run: 'fill' },
+      { cmd: '/keo ', desc: 'Search Keo Library MCP (AI skills, prompts, Rust CLI, MCP)', run: 'fill' },
       { cmd: '/notes', desc: 'Open Pinterest-style Pinboard Notes', run: 'open_notes' },
       { cmd: '/status', desc: 'Run full workstation hardware diagnostics', run: 'send' },
       { cmd: '/engine auto', desc: 'Switch AI engine to Hybrid Auto', run: 'send' },

@@ -1,13 +1,10 @@
 """
-KIRAHT AI — Laptop Dynamic Island & Floating Screen Assistant (US-013 / US-014)
+KIRAHT AI — Slim VoiceOS-Style Top Floating Pill (US-013 / US-014)
 
 Features:
-- Per-monitor DPI-aware Windows top-center Dynamic Island (zero gray space, exact rounded bounds).
-- Crisp anti-aliased stadium pill + KIRAHT reactor emblem via Pillow + Win32 CreateRoundRectRgn.
-- Visible in user screenshots & Alt+Tab (only temporarily excluded during AI screen_brain grabs).
-- Spacious mistouch-free Expanded Notch Drawer (Prev Screen vs Current Screen, Vision, Voice, Text).
-- Hardware Mic auto-selection for PyAudio (skips Virtual Mic / AudioRelay / Stereo Mix).
-- Global Alt+Space hotkey + localhost IPC control port (127.0.0.1:48912).
+- Compact top-center stadium pill (280x46 px idle -> 540x58 px single-row command bar).
+- Never blocks half the screen: single slim row by default, expanding down only when replying.
+- Current Screen on-demand Vision (👁️), hardware mic auto-selection (🎙️), & global Alt+Space.
 """
 
 from __future__ import annotations
@@ -36,7 +33,6 @@ from PIL import Image, ImageDraw, ImageTk
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOGO_PATH = os.path.join(BASE_DIR, "static", "img", "kiraht_ai_logo.png")
-ORB_STATE_FILE = os.path.join(BASE_DIR, "orb_state.json")
 ORB_IPC_PORT = 48912
 SERVER_URL = os.getenv("KIRAHT_HUD_URL", "http://127.0.0.1:8000").rstrip("/")
 
@@ -71,7 +67,7 @@ _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def ensure_dpi_aware() -> None:
-    """Enables per-monitor DPI awareness before Tk window creation so sizes match physical pixels."""
+    """Enables per-monitor DPI awareness so Tk sizes match physical pixels."""
     if sys.platform != "win32" or not _user32:
         return
     try:
@@ -94,10 +90,10 @@ def clamp_orb_position(
     y: int,
     screen_w: int,
     screen_h: int,
-    width: int = 380,
-    height: int = 58,
+    width: int = 280,
+    height: int = 46,
 ) -> Tuple[int, int]:
-    """Clamps Dynamic Island coordinates within visible desktop work area."""
+    """Clamps pill coordinates within visible desktop work area."""
     max_x = max(0, screen_w - width)
     max_y = max(0, screen_h - height)
     return max(0, min(int(x), max_x)), max(0, min(int(y), max_y))
@@ -113,7 +109,7 @@ def compute_popup_position(
     screen_w: int,
     screen_h: int,
 ) -> Tuple[int, int]:
-    """Computes top-centered clamped coordinates when expanding the Dynamic Island."""
+    """Computes top-centered clamped coordinates when expanding the pill."""
     center_x = orb_x + orb_w // 2
     px = max(12, min(center_x - popup_w // 2, screen_w - popup_w - 12))
     py = max(8, min(orb_y, screen_h - popup_h - 48))
@@ -121,10 +117,7 @@ def compute_popup_position(
 
 
 def select_best_pyaudio_input_index(devices: List[Dict[str, Any]]) -> Optional[int]:
-    """
-    Picks the best real hardware microphone index from PyAudio device metadata,
-    explicitly skipping virtual cables (AudioRelay/VB-Cable/Stereo Mix/Sound Mapper).
-    """
+    """Picks real hardware mic, skipping Virtual Mic / AudioRelay / Stereo Mix / Sound Mapper."""
     virtual_kw = ("virtual", "audiorelay", "vb-audio", "cable", "voicemeeter", "stereo mix", "pc speaker", "sound mapper", "primary sound")
     preferred_kw = ("microphone array", "realtek", "headset", "usb", "internal")
 
@@ -134,9 +127,7 @@ def select_best_pyaudio_input_index(devices: List[Dict[str, Any]]) -> Optional[i
             continue
         name_low = str(d.get("name") or "").lower()
         idx = int(d.get("index", -1))
-        if idx < 0:
-            continue
-        if any(vk in name_low for vk in virtual_kw):
+        if idx < 0 or any(vk in name_low for vk in virtual_kw):
             continue
         real_candidates.append((idx, name_low))
 
@@ -149,7 +140,7 @@ def select_best_pyaudio_input_index(devices: List[Dict[str, Any]]) -> Optional[i
 
 
 def send_orb_ipc_command(cmd: str = "TOGGLE", timeout: float = 0.35) -> bool:
-    """Signals an already-running Dynamic Island instance via localhost TCP."""
+    """Signals running pill instance via localhost TCP."""
     try:
         with socket.create_connection(("127.0.0.1", ORB_IPC_PORT), timeout=timeout) as sock:
             sock.sendall((cmd.strip() + "\n").encode("utf-8"))
@@ -159,7 +150,6 @@ def send_orb_ipc_command(cmd: str = "TOGGLE", timeout: float = 0.35) -> bool:
 
 
 def _force_window_foreground(hwnd: int) -> None:
-    """Bypasses Windows focus lock so Alt+Space immediately focuses the Island input."""
     if not _user32 or not hwnd:
         return
     try:
@@ -178,7 +168,6 @@ def _force_window_foreground(hwnd: int) -> None:
 
 
 def _apply_exact_round_rgn(hwnd: int, fallback_w: int, fallback_h: int, radius: int) -> None:
-    """Applies rounded stadium silhouette matching actual physical window rect (zero clipping)."""
     if sys.platform != "win32" or not _user32 or not _gdi32 or not hwnd:
         return
     try:
@@ -232,7 +221,6 @@ def _upload_wav_for_transcription(wav_bytes: bytes, lang: str = "auto") -> Tuple
 
 
 def _spawn_click_through_highlight(x: int, y: int, label: str = "TARGET") -> None:
-    """Renders a 1.6s Win32 WS_EX_TRANSPARENT click-through reticle around (x, y)."""
     def _worker():
         try:
             size = 96
@@ -267,14 +255,17 @@ def _spawn_click_through_highlight(x: int, y: int, label: str = "TARGET") -> Non
 
 class DynamicIslandApp:
     """
-    Top-center DPI-aware Laptop Dynamic Island rendered cleanly with Pillow + Tkinter.
-    Compact pill (390x58 physical px) morphs seamlessly into an expanded notch drawer (740x430).
+    Slim VoiceOS-style Laptop Dynamic Island:
+    - Idle capsule: 280x46 physical px
+    - Command bar: 540x58 physical px (single slim row, zero screen bloat)
+    - With reply strip: 540x186 physical px
     """
 
-    IDLE_WIDTH = 390
-    IDLE_HEIGHT = 58
-    EXPANDED_WIDTH = 740
-    EXPANDED_HEIGHT = 430
+    IDLE_WIDTH = 280
+    IDLE_HEIGHT = 46
+    BAR_WIDTH = 540
+    BAR_HEIGHT = 58
+    REPLY_HEIGHT = 186
 
     def __init__(self, start_expanded: bool = False):
         ensure_dpi_aware()
@@ -288,12 +279,10 @@ class DynamicIslandApp:
         self.screen_h = int(self.root.winfo_screenheight() or 1200)
 
         self.is_expanded = False
+        self.has_reply = False
         self.is_busy = False
         self.is_recording = False
         self.state_mode = "idle"
-        self.selected_slot = "auto"
-        self.current_engine = "auto"
-        self.current_model = "gemini-3.1-flash-lite"
         self.last_reply = ""
         self.pulse_phase = 0
         self._voice_stop_event = threading.Event()
@@ -305,15 +294,13 @@ class DynamicIslandApp:
         self.custom_y: int = 8
 
         self._build_idle_pill()
-        self._build_expanded_drawer()
+        self._build_command_bar()
         self._build_context_menu()
 
-        self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, 58)
+        self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, 46)
         self._start_ipc_server()
         self._start_hotkey_listener()
-        self._sync_model_status_async()
         self._animate_loop()
-        self._context_poll_loop()
 
         if start_expanded:
             self.root.after(120, lambda: self.set_expanded(True))
@@ -334,7 +321,6 @@ class DynamicIslandApp:
             return None
 
     def _render_pill_bg(self, w: int, h: int, color: str) -> ImageTk.PhotoImage:
-        """2x supersampled crisp anti-aliased glowing stadium pill background."""
         sw, sh = w * 2, h * 2
         im = Image.new("RGB", (sw, sh), (5, 13, 31))
         d = ImageDraw.Draw(im)
@@ -358,36 +344,28 @@ class DynamicIslandApp:
         self.idle_canvas.pack(fill="both", expand=True)
 
         self.pill_bg_photo = self._render_pill_bg(self.IDLE_WIDTH, self.IDLE_HEIGHT, STATE_COLORS["idle"])
-        self.pill_bg_id = self.idle_canvas.create_image(0, 0, image=self.pill_bg_photo, anchor="nw")
+        self.idle_canvas.create_image(0, 0, image=self.pill_bg_photo, anchor="nw")
 
-        # Glowing ring + KIRAHT circular logo on left
         self.ring_oval = self.idle_canvas.create_oval(
-            10, 9, 50, 49, outline=STATE_COLORS["idle"], width=2, fill="#040b1c"
+            8, 6, 40, 38, outline=STATE_COLORS["idle"], width=2, fill="#040b1c"
         )
         self.ring_arc = self.idle_canvas.create_arc(
-            8, 7, 52, 51, start=0, extent=115, style="arc", outline="#ffffff", width=2
+            6, 4, 42, 40, start=0, extent=115, style="arc", outline="#ffffff", width=2
         )
-        self.logo_photo = self._load_circular_logo(34)
+        self.logo_photo = self._load_circular_logo(28)
         if self.logo_photo:
-            self.idle_canvas.create_image(30, 29, image=self.logo_photo)
+            self.idle_canvas.create_image(24, 22, image=self.logo_photo)
         else:
-            self.idle_canvas.create_text(30, 29, text="K", fill="#00f3ff", font=("Segoe UI", 14, "bold"))
+            self.idle_canvas.create_text(24, 22, text="K", fill="#00f3ff", font=("Segoe UI", 12, "bold"))
 
-        # Brand title + live context subtitle
-        self.idle_title_id = self.idle_canvas.create_text(
-            62, 19, text="KIRAHT ISLAND", fill="#ffffff", anchor="w", font=("Segoe UI", 10, "bold")
+        self.idle_canvas.create_text(
+            52, 23, text="KIRAHT", fill="#ffffff", anchor="w", font=("Segoe UI", 10, "bold")
         )
         self.idle_sub_id = self.idle_canvas.create_text(
-            62, 39, text="READY • Alt+Space", fill="#00f3ff", anchor="w", font=("Consolas", 9, "bold")
+            122, 23, text="• READY", fill="#00f3ff", anchor="w", font=("Consolas", 9, "bold")
         )
-
-        # Right side pill chip ("OPEN ▾")
-        self.idle_canvas.create_rectangle(
-            292, 14, 374, 44, fill="#0c234d", outline="#00f3ff", width=1
-        )
-        self.idle_chip_text = self.idle_canvas.create_text(
-            333, 29, text="OPEN ▾", fill="#93c5fd", font=("Consolas", 9, "bold")
-        )
+        self.idle_canvas.create_rectangle(198, 11, 268, 35, fill="#0c234d", outline="#00f3ff", width=1)
+        self.idle_canvas.create_text(233, 23, text="Alt+Space", fill="#93c5fd", font=("Consolas", 8, "bold"))
 
         self.idle_canvas.bind("<ButtonPress-1>", self._on_press)
         self.idle_canvas.bind("<B1-Motion>", self._on_drag)
@@ -395,174 +373,100 @@ class DynamicIslandApp:
         self.idle_canvas.bind("<Double-Button-1>", lambda _e: self._open_full_hud())
         self.idle_canvas.bind("<Button-3>", self._on_right_click)
 
-    def _build_expanded_drawer(self) -> None:
+    def _build_command_bar(self) -> None:
         self.drawer_outer = tk.Frame(self.root, bg=BORDER_CYAN, bd=0)
-        self.drawer_frame = tk.Frame(self.drawer_outer, bg=BG_DARK, bd=0, padx=14, pady=12)
+        self.drawer_frame = tk.Frame(self.drawer_outer, bg=BG_DARK, bd=0, padx=10, pady=8)
         self.drawer_frame.pack(fill="both", expand=True, padx=2, pady=2)
 
-        # Top header bar (draggable)
-        top_bar = tk.Frame(self.drawer_frame, bg=BG_DARK, cursor="fleur")
-        top_bar.pack(fill="x", pady=(0, 8))
-
-        self.exp_logo_lbl = tk.Label(top_bar, bg=BG_DARK, text="⚡", fg=BORDER_CYAN, font=("Segoe UI", 12, "bold"))
-        if self.logo_photo:
-            self.exp_logo_lbl.config(image=self.logo_photo, text="")
-        self.exp_logo_lbl.pack(side="left", padx=(0, 8))
-
-        title_lbl = tk.Label(
-            top_bar, text="KIRAHT DYNAMIC ISLAND", bg=BG_DARK, fg="#ffffff", font=("Consolas", 11, "bold")
-        )
-        title_lbl.pack(side="left")
-
-        for w in (top_bar, self.exp_logo_lbl, title_lbl):
-            w.bind("<ButtonPress-1>", self._on_press)
-            w.bind("<B1-Motion>", self._on_drag)
-            w.bind("<ButtonRelease-1>", self._on_drawer_header_release)
-
-        tk.Button(
-            top_bar, text="✕", bg="#14223d", fg="#cbd5e1",
-            activebackground="#4c0f24", activeforeground="#ff5e7e",
-            relief="flat", bd=0, font=("Segoe UI", 10, "bold"),
-            width=3, pady=3, cursor="hand2", command=lambda: self.set_expanded(False)
-        ).pack(side="right", padx=(6, 0))
-
-        tk.Button(
-            top_bar, text="HUD ↗", bg=BG_CARD, fg=BORDER_CYAN,
-            activebackground="#123066", activeforeground="#ffffff",
-            relief="flat", bd=0, font=("Consolas", 9, "bold"),
-            padx=9, pady=4, cursor="hand2", command=self._open_full_hud
-        ).pack(side="right", padx=(6, 0))
-
-        self.engine_btn = tk.Button(
-            top_bar, text="AUTO", bg=BG_CARD, fg="#8ff8ff",
-            activebackground="#123066", activeforeground="#ffffff",
-            relief="flat", bd=0, font=("Consolas", 9, "bold"),
-            padx=9, pady=4, cursor="hand2", command=self._cycle_engine
-        )
-        self.engine_btn.pack(side="right")
-
-        # Frame Context Selector Row (Prev Screen vs Current Screen vs Auto)
-        ctx_row = tk.Frame(self.drawer_frame, bg=BG_DARK)
-        ctx_row.pack(fill="x", pady=(0, 8))
-
-        self.slot_buttons: Dict[str, tk.Button] = {}
-        for slot_key, label in (("auto", "✨ Smart Auto"), ("prev", "⏮️ Prev Screen"), ("now", "🖥️ Current")):
-            btn = tk.Button(
-                ctx_row, text=label, bg=BG_CARD, fg="#cbd5e1",
-                activebackground="#0d3b5c", activeforeground="#00f3ff",
-                relief="flat", bd=0, font=("Segoe UI", 9, "bold"),
-                padx=10, pady=5, cursor="hand2",
-                command=lambda k=slot_key: self._select_slot(k)
-            )
-            btn.pack(side="left", padx=(0, 8))
-            self.slot_buttons[slot_key] = btn
-        self._select_slot("auto")
-
-        # Spacious Mistouch-Free Input Bar
+        # Single compact VoiceOS command row
         inp_row = tk.Frame(self.drawer_frame, bg=BG_DARK)
-        inp_row.pack(fill="x", pady=(0, 10))
+        inp_row.pack(fill="x")
+
+        if self.logo_photo:
+            logo_lbl = tk.Label(inp_row, image=self.logo_photo, bg=BG_DARK, cursor="fleur")
+            logo_lbl.pack(side="left", padx=(2, 8))
+            logo_lbl.bind("<ButtonPress-1>", self._on_press)
+            logo_lbl.bind("<B1-Motion>", self._on_drag)
+            logo_lbl.bind("<ButtonRelease-1>", self._on_drawer_header_release)
 
         self.prompt_var = tk.StringVar()
         self.entry = tk.Entry(
             inp_row, textvariable=self.prompt_var,
             bg=BG_CARD, fg="#ffffff", insertbackground=BORDER_CYAN,
-            relief="flat", bd=8, font=("Segoe UI", 11)
+            relief="flat", bd=6, font=("Segoe UI", 10)
         )
         self.entry.pack(side="left", fill="x", expand=True)
-        self.entry.bind("<Return>", lambda _e: self._submit_prompt_async(self.prompt_var.get(), self.selected_slot, from_voice=False))
+        self.entry.bind("<Return>", lambda _e: self._submit_prompt_async(self.prompt_var.get(), from_voice=False))
         self.entry.bind("<Escape>", lambda _e: self.set_expanded(False))
 
         self.vision_btn = tk.Button(
-            inp_row, text="👁️ See", bg="#1f1447", fg="#e9d5ff",
+            inp_row, text="👁️", bg="#1f1447", fg="#e9d5ff",
             activebackground="#342270", activeforeground="#ffffff",
-            relief="flat", bd=0, font=("Segoe UI", 10, "bold"),
-            padx=12, pady=7, cursor="hand2",
-            command=lambda: self._trigger_screen_vision_async(self.prompt_var.get(), self.selected_slot)
+            relief="flat", bd=0, font=("Segoe UI", 10),
+            width=3, pady=5, cursor="hand2",
+            command=lambda: self._trigger_screen_vision_async(self.prompt_var.get())
         )
-        self.vision_btn.pack(side="left", padx=(8, 6))
+        self.vision_btn.pack(side="left", padx=(6, 4))
 
         self.mic_btn = tk.Button(
             inp_row, text="🎙️", bg="#0f2854", fg="#ffffff",
             activebackground="#7a1639", activeforeground="#ffffff",
-            relief="flat", bd=0, font=("Segoe UI", 11),
-            width=4, pady=6, cursor="hand2",
-            command=lambda: self._toggle_voice_capture(self.selected_slot)
+            relief="flat", bd=0, font=("Segoe UI", 10),
+            width=3, pady=5, cursor="hand2",
+            command=self._toggle_voice_capture
         )
-        self.mic_btn.pack(side="left", padx=(0, 6))
+        self.mic_btn.pack(side="left", padx=(0, 4))
 
         self.send_btn = tk.Button(
             inp_row, text="➔", bg=BORDER_CYAN, fg="#040814",
             activebackground="#67faff", activeforeground="#040814",
-            relief="flat", bd=0, font=("Segoe UI", 11, "bold"),
-            width=4, pady=6, cursor="hand2",
-            command=lambda: self._submit_prompt_async(self.prompt_var.get(), self.selected_slot, from_voice=False)
+            relief="flat", bd=0, font=("Segoe UI", 10, "bold"),
+            width=3, pady=5, cursor="hand2",
+            command=lambda: self._submit_prompt_async(self.prompt_var.get(), from_voice=False)
         )
-        self.send_btn.pack(side="left")
-
-        # Rich Reply Drawer
-        reply_box = tk.Frame(self.drawer_frame, bg=BG_REPLY, padx=12, pady=8)
-        reply_box.pack(fill="both", expand=True)
-
-        r_head = tk.Frame(reply_box, bg=BG_REPLY)
-        r_head.pack(fill="x", pady=(0, 5))
-
-        self.reply_meta_lbl = tk.Label(
-            r_head, text="READY • ROLLING SCREEN MEMORY ARMED",
-            bg=BG_REPLY, fg="#34d399", font=("Consolas", 9, "bold")
-        )
-        self.reply_meta_lbl.pack(side="left")
+        self.send_btn.pack(side="left", padx=(0, 4))
 
         tk.Button(
-            r_head, text="📋 Copy", bg="#0e1b33", fg="#cbd5e1",
-            activebackground="#17305c", activeforeground=BORDER_CYAN,
-            relief="flat", bd=0, font=("Segoe UI", 8, "bold"),
-            padx=7, pady=2, cursor="hand2", command=self._copy_last_reply
-        ).pack(side="right", padx=(6, 0))
+            inp_row, text="✕", bg="#14223d", fg="#94a3b8",
+            activebackground="#4c0f24", activeforeground="#ff5e7e",
+            relief="flat", bd=0, font=("Segoe UI", 9, "bold"),
+            width=3, pady=6, cursor="hand2", command=lambda: self.set_expanded(False)
+        ).pack(side="left")
 
-        tk.Button(
-            r_head, text="🔊 Speak", bg="#0e1b33", fg="#cbd5e1",
-            activebackground="#17305c", activeforeground=BORDER_CYAN,
-            relief="flat", bd=0, font=("Segoe UI", 8, "bold"),
-            padx=7, pady=2, cursor="hand2",
-            command=lambda: threading.Thread(target=self._speak_reply, args=(self.last_reply,), daemon=True).start()
-        ).pack(side="right")
-
+        # Optional compact reply tray (hidden until a reply arrives!)
+        self.reply_box = tk.Frame(self.drawer_frame, bg=BG_REPLY, padx=10, pady=6)
         self.reply_text_widget = tk.Text(
-            reply_box, bg=BG_REPLY, fg=TEXT_PRIMARY, wrap="word",
-            relief="flat", bd=0, font=("Segoe UI", 10), height=9
+            self.reply_box, bg=BG_REPLY, fg=TEXT_PRIMARY, wrap="word",
+            relief="flat", bd=0, font=("Segoe UI", 9), height=5
         )
         self.reply_text_widget.pack(fill="both", expand=True)
-        self._set_reply_text(
-            "Press Alt+Space anytime.\nChoose '⏮️ Prev Screen' to inspect the app you were just looking at, or '👁️ See' for live screen vision."
-        )
 
     def _build_context_menu(self) -> None:
         self.menu = tk.Menu(
             self.root, tearoff=0, bg=BG_DARK, fg=TEXT_PRIMARY,
             activebackground="#123066", activeforeground=BORDER_CYAN
         )
-        self.menu.add_command(label="⚡ Expand / Collapse (Alt+Space)", command=lambda: self.set_expanded(not self.is_expanded))
-        self.menu.add_command(label="👁️ See Screen (Freefall Vision)", command=lambda: self._trigger_screen_vision_async("", "auto"))
-        self.menu.add_command(label="⏮️ Explain Previous Screen", command=lambda: self._trigger_screen_vision_async("Explain what was on my previous screen.", "prev"))
+        self.menu.add_command(label="⚡ Command Bar (Alt+Space)", command=lambda: self.set_expanded(not self.is_expanded))
+        self.menu.add_command(label="👁️ See Current Screen", command=lambda: self._trigger_screen_vision_async(""))
         self.menu.add_command(label="🎙️ Voice Command", command=self._start_voice_from_menu)
         self.menu.add_command(label="🌐 Open Full Web HUD", command=self._open_full_hud)
         self.menu.add_separator()
         self.menu.add_command(label="🔄 Reset Top-Center Position", command=self._reset_center_pos)
-        self.menu.add_command(label="✖ Quit Dynamic Island", command=self.shutdown)
+        self.menu.add_command(label="✖ Quit Floating Pill", command=self.shutdown)
 
-    def _select_slot(self, slot_key: str) -> None:
-        self.selected_slot = slot_key
-        for k, b in self.slot_buttons.items():
-            if k == slot_key:
-                b.config(bg="#0d3b5c", fg="#00f3ff")
-            else:
-                b.config(bg=BG_CARD, fg="#cbd5e1")
-
-    def _set_reply_text(self, text: str) -> None:
+    def _show_reply_tray(self, text: str) -> None:
+        self.has_reply = True
         self.reply_text_widget.config(state="normal")
         self.reply_text_widget.delete("1.0", "end")
         self.reply_text_widget.insert("1.0", text)
         self.reply_text_widget.config(state="disabled")
+        self.reply_box.pack(fill="both", expand=True, pady=(6, 0))
+        if self.is_expanded:
+            self._place_window(self.BAR_WIDTH, self.REPLY_HEIGHT, 26)
+
+    def _hide_reply_tray(self) -> None:
+        self.has_reply = False
+        self.reply_box.pack_forget()
 
     def _place_window(self, w: int, h: int, radius: int) -> None:
         if self.custom_x is not None:
@@ -572,17 +476,16 @@ class DynamicIslandApp:
             y = 8
         self.root.geometry(f"{w}x{h}+{x}+{y}")
         self.root.update_idletasks()
-        hwnd = self.root.winfo_id()
-        _apply_exact_round_rgn(hwnd, w, h, radius)
+        _apply_exact_round_rgn(self.root.winfo_id(), w, h, radius)
         self.root.lift()
 
     def _reset_center_pos(self) -> None:
         self.custom_x = None
         self.custom_y = 8
         if self.is_expanded:
-            self._place_window(self.EXPANDED_WIDTH, self.EXPANDED_HEIGHT, 32)
+            self._place_window(self.BAR_WIDTH, self.REPLY_HEIGHT if self.has_reply else self.BAR_HEIGHT, 26 if self.has_reply else 44)
         else:
-            self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, 58)
+            self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, 46)
 
     def _on_press(self, event) -> None:
         self._drag_start = (event.x_root, event.y_root)
@@ -596,8 +499,8 @@ class DynamicIslandApp:
         dy = event.y_root - self._drag_start[1]
         if abs(dx) > 6 or abs(dy) > 6:
             self._was_dragged = True
-        w = self.EXPANDED_WIDTH if self.is_expanded else self.IDLE_WIDTH
-        h = self.EXPANDED_HEIGHT if self.is_expanded else self.IDLE_HEIGHT
+        w = self.BAR_WIDTH if self.is_expanded else self.IDLE_WIDTH
+        h = (self.REPLY_HEIGHT if self.has_reply else self.BAR_HEIGHT) if self.is_expanded else self.IDLE_HEIGHT
         nx, ny = clamp_orb_position(self._win_origin[0] + dx, self._win_origin[1] + dy, self.screen_w, self.screen_h, w, h)
         self.custom_x, self.custom_y = nx, ny
         self.root.geometry(f"{w}x{h}+{nx}+{ny}")
@@ -623,24 +526,23 @@ class DynamicIslandApp:
         self.is_expanded = bool(show)
         if self.is_expanded:
             self.idle_frame.pack_forget()
+            self._hide_reply_tray()
             self.drawer_outer.pack(fill="both", expand=True)
-            self._place_window(self.EXPANDED_WIDTH, self.EXPANDED_HEIGHT, 34)
+            self._place_window(self.BAR_WIDTH, self.BAR_HEIGHT, 44)
             _force_window_foreground(self.root.winfo_id())
             self.entry.focus_force()
             self.entry.icursor("end")
-            self._refresh_context_pills_async()
-            self._sync_model_status_async()
         else:
             self.drawer_outer.pack_forget()
             self.idle_frame.pack(fill="both", expand=True)
-            self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, 58)
+            self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, 46)
 
     def set_state(self, mode: str, sub: str = "") -> None:
         if mode in STATE_COLORS:
             self.state_mode = mode
         if sub:
             try:
-                self.idle_canvas.itemconfig(self.idle_sub_id, text=sub[:26])
+                self.idle_canvas.itemconfig(self.idle_sub_id, text=f"• {sub[:12]}")
             except Exception:
                 pass
 
@@ -656,89 +558,6 @@ class DynamicIslandApp:
             pass
         self.root.after(45, self._animate_loop)
 
-    def _context_poll_loop(self) -> None:
-        if self._stop_all.is_set():
-            return
-        self._refresh_context_pills_async()
-        self.root.after(2500, self._context_poll_loop)
-
-    def _refresh_context_pills_async(self) -> None:
-        def _worker():
-            frames = []
-            try:
-                from screen_brain import get_screen_watcher
-                frames = get_screen_watcher().get_frames_summary()
-            except Exception:
-                frames = []
-            if not frames:
-                ok, data = _http_json("GET", "/api/vision/context", timeout=1.5)
-                if ok and isinstance(data.get("frames"), list):
-                    frames = data["frames"]
-
-            def _apply():
-                prev_f = next((f for f in frames if f.get("slot") == "prev"), None)
-                now_f = next((f for f in frames if f.get("slot") == "now"), None)
-                if "prev" in self.slot_buttons:
-                    self.slot_buttons["prev"].config(
-                        text=f"⏮️ Prev: {prev_f['title'][:18]}" if prev_f else "⏮️ Prev Screen"
-                    )
-                if "now" in self.slot_buttons:
-                    self.slot_buttons["now"].config(
-                        text=f"🖥️ Now: {now_f['title'][:18]}" if now_f else "🖥️ Current"
-                    )
-                if self.state_mode == "idle" and now_f and not self.is_expanded:
-                    self.idle_canvas.itemconfig(self.idle_sub_id, text=f"{now_f['title'][:22]}")
-
-            if not self._stop_all.is_set():
-                try:
-                    self.root.after(0, _apply)
-                except RuntimeError:
-                    pass
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    def _sync_model_status_async(self) -> None:
-        def _worker():
-            ok, data = _http_json("GET", "/api/models", timeout=2.0)
-            if not ok:
-                try:
-                    from core import list_available_models
-                    data = list_available_models()
-                    ok = True
-                except Exception:
-                    ok = False
-            if ok and isinstance(data, dict):
-                eng = str(data.get("engine") or "auto").lower()
-                self.current_engine = eng
-                self.current_model = str(data.get("active_model") or "qwen2.5:3b")
-                tag = "LOCAL" if eng == "ollama" else ("CLOUD" if eng == "gemini" else "AUTO")
-                self.root.after(0, lambda: self.engine_btn.config(text=tag))
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    def _cycle_engine(self) -> None:
-        order = ["auto", "gemini", "ollama"]
-        nxt = order[(order.index(self.current_engine) + 1) % len(order)] if self.current_engine in order else "auto"
-
-        def _worker():
-            ok, res = _http_json("POST", "/api/engine", {"engine": nxt, "model": ""}, timeout=4.0)
-            if ok and isinstance(res.get("data"), dict):
-                d = res["data"]
-                self.current_engine = d.get("engine", nxt)
-                self.current_model = d.get("active_model", self.current_model)
-            else:
-                try:
-                    from core import set_ai_engine_config
-                    _, info, _ = set_ai_engine_config(nxt, "")
-                    self.current_engine = info.get("engine", nxt)
-                    self.current_model = info.get("active_model", self.current_model)
-                except Exception:
-                    self.current_engine = nxt
-            tag = "LOCAL" if self.current_engine == "ollama" else ("CLOUD" if self.current_engine == "gemini" else "AUTO")
-            self.root.after(0, lambda: self.engine_btn.config(text=tag))
-
-        threading.Thread(target=_worker, daemon=True).start()
-
     def _open_full_hud(self) -> None:
         try:
             from global_hotkeys import _bring_hud_to_front
@@ -746,81 +565,63 @@ class DynamicIslandApp:
         except Exception:
             webbrowser.open(SERVER_URL)
 
-    def _copy_last_reply(self) -> None:
-        if not self.last_reply:
-            return
-        try:
-            self.root.clipboard_clear()
-            self.root.clipboard_append(self.last_reply)
-            self.reply_meta_lbl.config(text="✓ COPIED TO CLIPBOARD", fg="#00f3ff")
-            self.root.after(1400, lambda: self.reply_meta_lbl.config(text="KIRAHT AI", fg="#34d399"))
-        except Exception:
-            pass
-
-    def _trigger_screen_vision_async(self, prompt: str = "", slot: str = "auto") -> None:
+    def _trigger_screen_vision_async(self, prompt: str = "") -> None:
         if self.is_busy:
             return
-        q = (prompt or "").strip() or "Diagnose what is visible on this screen: explain key context, any errors, and exact next actions."
+        q = (prompt or "").strip() or "Describe what is visible on my current screen and flag any errors or next steps."
         if prompt:
             self.prompt_var.set("")
         self.is_busy = True
-        self.set_expanded(True)
-        self.set_state("vision", "ANALYZING SCREEN...")
-        self.reply_meta_lbl.config(text=f"👁️ ANALYZING {slot.upper()} SCREEN...", fg="#d8b4fe")
-        self._set_reply_text("Reading active window UIA controls & screen frame...")
+        if not self.is_expanded:
+            self.set_expanded(True)
+        self.set_state("vision", "VISION")
+        self._show_reply_tray("👁️ Checking current screen...")
 
         def _worker():
-            # NOTE: Does NOT hide or withdraw the Island! screen_brain uses brief 80ms capture affinity only during grab.
             ok, res = _http_json(
                 "POST",
                 "/api/vision/screen",
-                {"prompt": q, "frame_pref": slot, "execute_action": any(k in q.lower() for k in ("click", "tap", "scroll"))},
+                {"prompt": q, "execute_action": any(k in q.lower() for k in ("click", "tap", "scroll"))},
                 timeout=35.0,
             )
             if not ok or not res.get("reply"):
                 try:
                     from core import analyze_screen_with_vision
                     res = analyze_screen_with_vision(
-                        q,
-                        execute_action=any(k in q.lower() for k in ("click", "tap", "scroll")),
-                        frame_pref=slot,
+                        q, execute_action=any(k in q.lower() for k in ("click", "tap", "scroll"))
                     )
                 except Exception as exc:
-                    res = {"reply": f"Vision error: {exc}", "frame_label": slot.upper()}
+                    res = {"reply": f"Vision error: {exc}"}
 
             reply = str(res.get("reply") or "Screen analyzed, Sir.").strip()
-            meta = f"👁️ {res.get('frame_label') or slot.upper()}"
             coords = res.get("coords")
 
             def _finish():
                 self.is_busy = False
                 self.last_reply = reply
-                self.set_state("done", "VISION READY")
-                self.reply_meta_lbl.config(text=meta, fg="#d8b4fe")
-                self._set_reply_text(reply)
+                self.set_state("done", "DONE")
+                self._show_reply_tray(reply)
                 if isinstance(coords, list) and len(coords) == 2:
-                    _spawn_click_through_highlight(coords[0], coords[1], "VISION TARGET")
-                self.root.after(2000, lambda: self.set_state("idle", "READY • Alt+Space"))
+                    _spawn_click_through_highlight(coords[0], coords[1], "TARGET")
+                self.root.after(1800, lambda: self.set_state("idle", "READY"))
 
-            self.root.after(0, _finish)
+            if not self._stop_all.is_set():
+                try:
+                    self.root.after(0, _finish)
+                except RuntimeError:
+                    pass
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _submit_prompt_async(self, prompt: str, slot: str = "auto", from_voice: bool = False) -> None:
+    def _submit_prompt_async(self, prompt: str, from_voice: bool = False) -> None:
         clean = (prompt or "").strip()
         if not clean or self.is_busy:
             return
-        low = clean.lower()
-        if slot in ("prev", "now") and any(w in low for w in ("screen", "window", "error", "this", "what", "explain", "enna")):
-            self._trigger_screen_vision_async(clean, slot=slot)
-            return
-
         self.is_busy = True
         self.prompt_var.set("")
-        self.set_state("thinking", "THINKING...")
+        self.set_state("thinking", "THINKING")
         self.send_btn.config(state="disabled")
-        self.reply_meta_lbl.config(text="THINKING...", fg="#fbbf24")
-        self._set_reply_text("Processing directive...")
+        self._show_reply_tray("Thinking...")
 
         def _worker():
             reply_text = ""
@@ -852,11 +653,14 @@ class DynamicIslandApp:
                 self.last_reply = reply_text
                 self.send_btn.config(state="normal")
                 self.set_state("done", "READY")
-                self.reply_meta_lbl.config(text="KIRAHT AI", fg="#34d399")
-                self._set_reply_text(reply_text)
-                self.root.after(1800, lambda: self.set_state("idle", "READY • Alt+Space"))
+                self._show_reply_tray(reply_text)
+                self.root.after(1800, lambda: self.set_state("idle", "READY"))
 
-            self.root.after(0, _finish)
+            if not self._stop_all.is_set():
+                try:
+                    self.root.after(0, _finish)
+                except RuntimeError:
+                    pass
             if from_voice:
                 threading.Thread(target=self._speak_reply, args=(reply_text,), daemon=True).start()
 
@@ -878,9 +682,9 @@ class DynamicIslandApp:
     def _start_voice_from_menu(self) -> None:
         self.set_expanded(True)
         if not self.is_recording:
-            self.root.after(120, lambda: self._toggle_voice_capture(self.selected_slot))
+            self.root.after(120, self._toggle_voice_capture)
 
-    def _toggle_voice_capture(self, slot: str = "auto") -> None:
+    def _toggle_voice_capture(self) -> None:
         if self.is_recording:
             self._voice_stop_event.set()
             return
@@ -888,13 +692,12 @@ class DynamicIslandApp:
             return
         self.is_recording = True
         self._voice_stop_event.clear()
-        self.set_state("listening", "LISTENING...")
+        self.set_state("listening", "LISTENING")
         self.mic_btn.config(bg="#e11d48", text="⏹️")
-        self.reply_meta_lbl.config(text="🎙️ LISTENING (HARDWARE MIC)...", fg="#ff5e8a")
-        self._set_reply_text("Speak clearly into your microphone (click ⏹️ to stop early)...")
-        threading.Thread(target=self._record_and_transcribe_worker, args=(slot,), daemon=True).start()
+        self._show_reply_tray("🎙️ Listening (Hardware Mic)...")
+        threading.Thread(target=self._record_and_transcribe_worker, daemon=True).start()
 
-    def _record_and_transcribe_worker(self, slot: str = "auto") -> None:
+    def _record_and_transcribe_worker(self) -> None:
         wav_bytes = b""
         err_msg = ""
         try:
@@ -967,21 +770,26 @@ class DynamicIslandApp:
             err_msg = str(exc)
 
         self.is_recording = False
-        self.root.after(0, lambda: self.mic_btn.config(bg="#0f2854", text="🎙️"))
+        if not self._stop_all.is_set():
+            try:
+                self.root.after(0, lambda: self.mic_btn.config(bg="#0f2854", text="🎙️"))
+            except RuntimeError:
+                pass
 
         if not wav_bytes:
-            self.root.after(0, lambda: (
-                self.set_state("idle", "READY • Alt+Space"),
-                self.reply_meta_lbl.config(text="NO AUDIO", fg=TEXT_MUTED),
-                self._set_reply_text(err_msg or "No microphone signal detected. Try speaking closer."),
-            ))
+            if not self._stop_all.is_set():
+                try:
+                    self.root.after(0, lambda: (self.set_state("idle", "READY"), self._show_reply_tray(err_msg or "No mic signal heard.")))
+                except RuntimeError:
+                    pass
             return
 
-        self.root.after(0, lambda: (
-            self.set_state("thinking", "TRANSCRIBING..."),
-            self.reply_meta_lbl.config(text="TRANSCRIBING...", fg="#fbbf24"),
-            self._set_reply_text("Recognizing English / Tamil speech..."),
-        ))
+        if not self._stop_all.is_set():
+            try:
+                self.root.after(0, lambda: (self.set_state("thinking", "TRANSCRIBING"), self._show_reply_tray("Transcribing speech...")))
+            except RuntimeError:
+                pass
+
         ok, text = _upload_wav_for_transcription(wav_bytes, lang="auto")
         if not ok or not text:
             try:
@@ -996,14 +804,17 @@ class DynamicIslandApp:
         if text:
             def _dispatch():
                 self.prompt_var.set(text)
-                self._submit_prompt_async(text, slot=slot, from_voice=True)
-            self.root.after(0, _dispatch)
-        else:
-            self.root.after(0, lambda: (
-                self.set_state("idle", "READY • Alt+Space"),
-                self.reply_meta_lbl.config(text="DID NOT CATCH THAT", fg=TEXT_MUTED),
-                self._set_reply_text("No clear speech transcribed — please try again."),
-            ))
+                self._submit_prompt_async(text, from_voice=True)
+            if not self._stop_all.is_set():
+                try:
+                    self.root.after(0, _dispatch)
+                except RuntimeError:
+                    pass
+        elif not self._stop_all.is_set():
+            try:
+                self.root.after(0, lambda: (self.set_state("idle", "READY"), self._show_reply_tray("No clear speech detected.")))
+            except RuntimeError:
+                pass
 
     def _start_ipc_server(self) -> None:
         def _ipc_worker():
@@ -1095,11 +906,6 @@ class DynamicIslandApp:
 
     def run(self) -> None:
         try:
-            from screen_brain import start_screen_watcher
-            start_screen_watcher()
-        except Exception:
-            pass
-        try:
             self.root.mainloop()
         except KeyboardInterrupt:
             self.shutdown()
@@ -1110,7 +916,7 @@ FloatingOrbApp = DynamicIslandApp
 
 
 def launch_orb_process(expanded: bool = False) -> None:
-    """Focuses an existing Dynamic Island or starts a detached windowless instance."""
+    """Focuses an existing Floating Pill or starts a detached windowless instance."""
     if send_orb_ipc_command("SHOW" if expanded else "TOGGLE"):
         return
     args = [sys.executable, os.path.abspath(__file__)]

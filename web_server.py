@@ -62,15 +62,6 @@ if os.path.exists(SCREENSHOTS_DIR):
     app.mount("/screenshots", StaticFiles(directory=SCREENSHOTS_DIR), name="screenshots")
 
 
-@app.on_event("startup")
-async def _startup_screen_watcher():
-    try:
-        from screen_brain import start_screen_watcher
-        start_screen_watcher()
-    except Exception:
-        pass
-
-
 # Quick Action request schema
 class QuickActionRequest(BaseModel):
     action: str
@@ -336,48 +327,33 @@ async def post_orb_launch(request: Request):
 
 @app.post("/api/vision/screen")
 async def post_vision_screen(request: Request):
-    """Freefall-style Screen Vision endpoint: analyzes active or previous desktop screen."""
+    """On-demand Current Screen Vision endpoint."""
     try:
         prompt = "Describe what is currently visible on my screen and flag any errors or helpful next actions."
         execute_action = False
-        frame_pref = "auto"
         try:
             body = await request.json()
             if body.get("prompt"):
                 prompt = str(body["prompt"]).strip()
             execute_action = bool(body.get("execute_action", False))
-            if body.get("frame_pref") in ("auto", "prev", "now"):
-                frame_pref = str(body["frame_pref"])
         except Exception:
             pass
         from core import analyze_screen_with_vision
-        from screen_brain import get_screen_watcher
         mem = load_memory()
         call_me = mem.get("call_me", "Sir")
-        res = await asyncio.to_thread(analyze_screen_with_vision, prompt, call_me, execute_action, frame_pref)
+        res = await asyncio.to_thread(analyze_screen_with_vision, prompt, call_me, execute_action)
         shot_url = ""
         if res.get("screenshot_path") and os.path.exists(res["screenshot_path"]):
             shot_url = f"/screenshots/{os.path.basename(res['screenshot_path'])}"
         return {
             "status": res.get("status", "success"),
             "reply": res.get("reply", ""),
-            "frame_label": res.get("frame_label", ""),
-            "frames": get_screen_watcher().get_frames_summary(),
             "screenshot_url": shot_url,
             "action": res.get("action"),
             "coords": res.get("coords"),
         }
     except Exception as e:
         return {"status": "error", "message": str(e)}
-
-
-@app.get("/api/vision/context")
-async def get_vision_context():
-    """Returns rolling recent window/screen context timeline captured by ScreenContextWatcher."""
-    from screen_brain import get_screen_watcher
-    watcher = get_screen_watcher()
-    watcher.start()
-    return {"status": "success", "frames": watcher.get_frames_summary()}
 
 
 @app.post("/api/quick-action")
@@ -1455,11 +1431,6 @@ def run_server(host: str = "127.0.0.1", port: int = 8000):
         start_global_hotkeys()
     except Exception as hk_err:
         print(f"[!] Global hotkeys warning: {hk_err}")
-    try:
-        from screen_brain import start_screen_watcher
-        start_screen_watcher()
-    except Exception as sb_err:
-        print(f"[!] ScreenContextWatcher warning: {sb_err}")
     if "--no-orb" not in sys.argv and os.getenv("KIRAHT_NO_ORB", "0").strip() != "1":
         try:
             from floating_orb import launch_orb_process

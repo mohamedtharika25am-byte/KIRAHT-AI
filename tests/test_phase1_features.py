@@ -96,15 +96,14 @@ class TestPhase1Features(unittest.TestCase):
     def test_floating_orb_helpers_and_api_endpoint(self):
         import floating_orb
         import global_hotkeys
-        import screen_brain
 
-        # Clamping and top-center popup placement keep Dynamic Island within screen bounds
-        x, y = floating_orb.clamp_orb_position(2500, -30, 1920, 1200, 288, 46)
-        self.assertEqual((x, y), (1632, 0))
-        px, py = floating_orb.compute_popup_position(816, 8, 288, 46, 640, 380, 1920, 1200)
+        # Clamping and top-center popup placement keep slim VoiceOS pill within screen bounds
+        x, y = floating_orb.clamp_orb_position(2500, -30, 1920, 1200, 280, 46)
+        self.assertEqual((x, y), (1640, 0))
+        px, py = floating_orb.compute_popup_position(820, 8, 280, 46, 540, 58, 1920, 1200)
         self.assertGreaterEqual(px, 12)
-        self.assertLessEqual(px + 640, 1920)
-        self.assertLessEqual(py + 380, 1200)
+        self.assertLessEqual(px + 540, 1920)
+        self.assertLessEqual(py + 58, 1200)
 
         # Hardware Mic Auto-Selector skips Virtual Mic (AudioRelay) and picks Realtek Array
         fake_devs = [
@@ -118,25 +117,14 @@ class TestPhase1Features(unittest.TestCase):
         self.assertEqual(global_hotkeys.VK_SPACE, 0x20)
         self.assertTrue(hasattr(global_hotkeys, "HK_ORB_ALT_SPACE"))
 
-        # Verify DPI-aware DynamicIslandApp widget builds & morphs cleanly (idle <-> expanded)
+        # Verify slim DPI-aware DynamicIslandApp builds & morphs cleanly (idle <-> compact bar <-> reply tray)
         with patch.object(floating_orb.DynamicIslandApp, "_start_ipc_server", return_value=None), \
-             patch.object(floating_orb.DynamicIslandApp, "_start_hotkey_listener", return_value=None), \
-             patch.object(floating_orb.DynamicIslandApp, "_sync_model_status_async", return_value=None), \
-             patch.object(floating_orb.DynamicIslandApp, "_context_poll_loop", return_value=None):
+             patch.object(floating_orb.DynamicIslandApp, "_start_hotkey_listener", return_value=None):
             island = floating_orb.DynamicIslandApp(start_expanded=False)
             island.set_expanded(True)
+            island._show_reply_tray("Ready.")
             island.set_expanded(False)
             island.shutdown()
-
-        # Rolling ScreenContextWatcher distinguishes Previous vs Current non-KIRAHT screen
-        watcher = screen_brain.ScreenContextWatcher(maxlen=4)
-        with watcher._lock:
-            watcher._frames.append(screen_brain.ScreenFrame(100.0, 11, "VS Code - core.py", 1920, 1200, b"\x89PNG", "[e1] button \"Run\" @(100,200)", [{"ref": "e1"}]))
-            watcher._frames.append(screen_brain.ScreenFrame(105.0, 22, "Brave - Portfolio", 1920, 1200, b"\x89PNG", "", []))
-        prev_frame, prev_desc = watcher.resolve_frame("what was on previous screen", prefer="prev")
-        self.assertIsNotNone(prev_frame)
-        self.assertEqual(prev_frame.title, "VS Code - core.py")
-        self.assertIn("PREVIOUS SCREEN", prev_desc)
 
         # /api/orb/ask integrates cleanly with core stream
         client = TestClient(web_server.app)
@@ -222,7 +210,7 @@ class TestPhase1Features(unittest.TestCase):
 
             import screen_brain
             fake_frame = screen_brain.ScreenFrame(time.time(), 1, "Chrome", 1920, 1080, b"\x89PNG", '[e1] button "Submit" @(960,540)', [{"ref": "e1", "x": 960, "y": 540}])
-            with patch.object(screen_brain.ScreenContextWatcher, "resolve_frame", return_value=(fake_frame, "LIVE SCREEN (Chrome)")), \
+            with patch("screen_brain.capture_current_frame", return_value=fake_frame), \
                  patch("screen_brain.save_frame_preview", return_value=shot), \
                  patch("system_tools.click_screen_coords", side_effect=lambda x, y, **kw: (clicks.append((x, y)), (True, f"Clicked ({x}, {y})"))[1]), \
                  patch("core.get_gemini_client", return_value=(fake_client, "gemini-3.1-flash-lite")), \
@@ -236,6 +224,33 @@ class TestPhase1Features(unittest.TestCase):
                 r_vis = client.post("/api/vision/screen", json={"prompt": "What is on screen?"})
                 self.assertEqual(r_vis.status_code, 200)
                 self.assertEqual(r_vis.json()["status"], "success")
+
+    def test_keo_mcp_client_and_routing(self):
+        import keo_tools
+
+        mock_rpc_result = {
+            "content": [{
+                "type": "text",
+                "text": json.dumps({
+                    "total": 1,
+                    "results": [{
+                        "id": "systematic-debugging",
+                        "title": "systematic-debugging",
+                        "shelf": "ai-skills",
+                        "creator": "Jesse Vincent",
+                        "description": "Root cause investigation",
+                        "page": "https://keolibrary.store/library/systematic-debugging",
+                    }]
+                })
+            }]
+        }
+        with patch.object(keo_tools, "_keo_mcp_rpc", return_value=(True, mock_rpc_result)):
+            handled, cat, tool_name, reply = core.check_deterministic_intent("/keo systematic debugging")
+            self.assertTrue(handled)
+            self.assertEqual(cat, "keo_mcp")
+            self.assertEqual(tool_name, "search_keo_library")
+            self.assertIn("systematic-debugging", reply)
+            self.assertIn("Jesse Vincent", reply)
 
 
 if __name__ == "__main__":

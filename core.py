@@ -1759,23 +1759,18 @@ def analyze_screen_with_vision(
     user_prompt: str,
     call_me: str = "Sir",
     execute_action: bool = False,
-    frame_pref: str = "auto",
 ) -> Dict[str, Any]:
-    """
-    Freefall-inspired desktop Screen Vision delegating to screen_brain.reason_over_screen
-    (with rolling Previous/Current screen buffer & Windows UIA accessibility tree).
-    """
+    """Current-screen Vision analysis via screen_brain.reason_over_screen."""
     from screen_brain import reason_over_screen
     return reason_over_screen(
         user_prompt=user_prompt,
-        frame_pref=frame_pref,
         call_me=call_me,
         execute_action=execute_action,
     )
 
 
 def handle_screen_vision_intent(cleaned: str, call_me: str = "Sir") -> Tuple[bool, str, str, str]:
-    """Routes Freefall-inspired Screen Vision, Previous-Screen recall, scroll, and shortcut commands."""
+    """Routes Current Screen Vision, scroll, and shortcut commands cleanly."""
     low = (cleaned or "").strip().lower()
     if not low:
         return False, "", "", ""
@@ -1797,17 +1792,16 @@ def handle_screen_vision_intent(cleaned: str, call_me: str = "Sir") -> Tuple[boo
 
     vision_triggers = (
         low.startswith("/screen"),
-        bool(re.search(r"\b(?:look|see|check|read|analyze|inspect|explain)\s+(?:at\s+)?(?:my\s+|the\s+|this\s+|previous\s+|last\s+)?screen\b", low)),
-        bool(re.search(r"\bwhat(?:'s|\s+is|\s+was)\s+(?:on|in)\s+(?:my\s+|the\s+|previous\s+|last\s+)?(?:screen|window)\b", low)),
-        "screen la enna" in low or "screen vision" in low or "on my screen click" in low or "previous screen" in low or "last screen" in low,
+        bool(re.search(r"\b(?:look|see|check|read|analyze|inspect|explain)\s+(?:at\s+)?(?:my\s+|the\s+|this\s+)?screen\b", low)),
+        bool(re.search(r"\bwhat(?:'s|\s+is)\s+(?:on|in)\s+(?:my\s+|the\s+)?(?:screen|window)\b", low)),
+        "screen la enna" in low or "screen vision" in low or "on my screen click" in low,
     )
     if any(vision_triggers):
         prompt = cleaned[7:].strip() if low.startswith("/screen") else cleaned
         if not prompt:
             prompt = "Describe what is visible on my screen and highlight anything important or any errors."
         want_action = bool(re.search(r"\b(click|tap|press|scroll)\b", low))
-        frame_pref = "prev" if any(k in low for k in ("previous", "prev ", "last screen", "munnadi", "before this", "earlier")) else "auto"
-        res = analyze_screen_with_vision(prompt, call_me=call_me, execute_action=want_action, frame_pref=frame_pref)
+        res = analyze_screen_with_vision(prompt, call_me=call_me, execute_action=want_action)
         return True, "screen_vision", "analyze_screen_with_vision", res.get("reply", f"{call_me}, screen checked.")
 
     return False, "", "", ""
@@ -1992,10 +1986,16 @@ def check_deterministic_intent(user_text: str, call_me: str = "Sir") -> Tuple[bo
     if is_rem:
         return True, rem_cat, rem_tool, rem_res
 
-    # 8.7 Freefall Screen Vision & Desktop GUI Actions
+    # 8.7 Current Screen Vision & Desktop GUI Actions
     is_vis, vis_cat, vis_tool, vis_res = handle_screen_vision_intent(cleaned, call_me)
     if is_vis:
         return True, vis_cat, vis_tool, vis_res
+
+    # 8.8 Keo Library MCP Tool & Skill Discovery (/keo ...)
+    from keo_tools import handle_keo_intent
+    is_keo, keo_cat, keo_tool, keo_res = handle_keo_intent(cleaned, call_me)
+    if is_keo:
+        return True, keo_cat, keo_tool, keo_res
 
     # 9. Existing System & Laptop Operations (Tools Engine)
     from tools import execute_system_command
