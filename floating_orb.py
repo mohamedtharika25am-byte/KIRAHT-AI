@@ -261,11 +261,11 @@ class DynamicIslandApp:
     - With reply strip: 540x186 physical px
     """
 
-    IDLE_WIDTH = 340
-    IDLE_HEIGHT = 48
-    BAR_WIDTH = 590
-    BAR_HEIGHT = 58
-    REPLY_HEIGHT = 186
+    IDLE_WIDTH = 148
+    IDLE_HEIGHT = 44
+    BAR_WIDTH = 540
+    BAR_HEIGHT = 56
+    REPLY_HEIGHT = 200
 
     def __init__(self, start_expanded: bool = False):
         ensure_dpi_aware()
@@ -284,6 +284,8 @@ class DynamicIslandApp:
         self.is_recording = False
         self.state_mode = "idle"
         self.last_reply = ""
+        self.last_prompt = ""
+        self.idle_sub_id = None
         self.pulse_phase = 0
         self._voice_stop_event = threading.Event()
         self._stop_all = threading.Event()
@@ -351,25 +353,20 @@ class DynamicIslandApp:
         self.idle_canvas.create_image(0, 0, image=self.pill_bg_photo, anchor="nw")
 
         self.ring_oval = self.idle_canvas.create_oval(
-            10, 7, 42, 39, outline=STATE_COLORS["idle"], width=2, fill="#040b1c"
+            8, 6, 38, 36, outline=STATE_COLORS["idle"], width=2, fill="#040b1c"
         )
         self.ring_arc = self.idle_canvas.create_arc(
-            8, 5, 44, 41, start=0, extent=115, style="arc", outline="#ffffff", width=2
+            6, 4, 40, 38, start=0, extent=115, style="arc", outline="#ffffff", width=2
         )
-        self.logo_photo = self._load_circular_logo(28)
+        self.logo_photo = self._load_circular_logo(26)
         if self.logo_photo:
-            self.idle_canvas.create_image(26, 23, image=self.logo_photo)
+            self.idle_canvas.create_image(23, 21, image=self.logo_photo)
         else:
-            self.idle_canvas.create_text(26, 23, text="K", fill="#00f3ff", font=("Segoe UI", -15, "bold"))
+            self.idle_canvas.create_text(23, 21, text="K", fill="#00f3ff", font=("Segoe UI", -15, "bold"))
 
         self.idle_canvas.create_text(
-            54, 24, text="KIRAHT", fill="#ffffff", anchor="w", font=("Segoe UI", -15, "bold")
+            52, 22, text="KIRAHT", fill="#ffffff", anchor="w", font=("Segoe UI", -15, "bold")
         )
-        self.idle_sub_id = self.idle_canvas.create_text(
-            122, 24, text="• READY", fill="#00f3ff", anchor="w", font=("Consolas", -13, "bold")
-        )
-        self.idle_canvas.create_rectangle(224, 11, 324, 37, fill="#0c234d", outline="#00f3ff", width=1)
-        self.idle_canvas.create_text(274, 24, text="Alt+Space", fill="#93c5fd", font=("Consolas", -12, "bold"))
 
         self.idle_canvas.bind("<ButtonPress-1>", self._on_press)
         self.idle_canvas.bind("<B1-Motion>", self._on_drag)
@@ -412,15 +409,6 @@ class DynamicIslandApp:
         )
         self.vision_btn.pack(side="left", padx=(6, 4))
 
-        self.screen_btn = tk.Button(
-            inp_row, text="👁️", bg="#1f1447", fg="#e9d5ff",
-            activebackground="#342270", activeforeground="#ffffff",
-            relief="flat", bd=0, font=("Segoe UI", 10),
-            width=3, pady=5, cursor="hand2",
-            command=lambda: self._trigger_screen_vision_async(self.prompt_var.get())
-        )
-        self.screen_btn.pack(side="left", padx=(0, 4))
-
         self.mic_btn = tk.Button(
             inp_row, text="🎙️", bg="#0f2854", fg="#ffffff",
             activebackground="#7a1639", activeforeground="#ffffff",
@@ -450,8 +438,10 @@ class DynamicIslandApp:
         self.reply_box = tk.Frame(self.drawer_frame, bg=BG_REPLY, padx=10, pady=6)
         self.reply_text_widget = tk.Text(
             self.reply_box, bg=BG_REPLY, fg=TEXT_PRIMARY, wrap="word",
-            relief="flat", bd=0, font=("Segoe UI", 9), height=5
+            relief="flat", bd=0, font=("Segoe UI", 9), height=6
         )
+        self.reply_text_widget.tag_configure("q_tag", foreground="#38bdf8", font=("Segoe UI", 9, "bold"))
+        self.reply_text_widget.tag_configure("a_tag", foreground=TEXT_PRIMARY, font=("Segoe UI", 9))
         self.reply_text_widget.pack(fill="both", expand=True)
 
     def _build_context_menu(self) -> None:
@@ -460,19 +450,22 @@ class DynamicIslandApp:
             activebackground="#123066", activeforeground=BORDER_CYAN
         )
         self.menu.add_command(label="⚡ Command Bar (Alt+Space)", command=lambda: self.set_expanded(not self.is_expanded))
-        self.menu.add_command(label="🎯 Circle to Search (Ctrl+Shift+C)", command=self._launch_circle_search)
-        self.menu.add_command(label="👁️ See Current Screen", command=lambda: self._trigger_screen_vision_async(""))
+        self.menu.add_command(label="🎯 Circle / Screen Search (Ctrl+Shift+C)", command=self._launch_circle_search)
         self.menu.add_command(label="🎙️ Voice Command", command=self._start_voice_from_menu)
         self.menu.add_command(label="🌐 Open Full Web HUD", command=self._open_full_hud)
         self.menu.add_separator()
         self.menu.add_command(label="🔄 Reset Top-Center Position", command=self._reset_center_pos)
         self.menu.add_command(label="✖ Quit Floating Pill", command=self.shutdown)
 
-    def _show_reply_tray(self, text: str) -> None:
+    def _show_reply_tray(self, text: str, query: Optional[str] = None) -> None:
         self.has_reply = True
+        if query is not None:
+            self.last_prompt = query.strip()
         self.reply_text_widget.config(state="normal")
         self.reply_text_widget.delete("1.0", "end")
-        self.reply_text_widget.insert("1.0", text)
+        if self.last_prompt:
+            self.reply_text_widget.insert("end", f"You: {self.last_prompt}\n", ("q_tag",))
+        self.reply_text_widget.insert("end", text, ("a_tag",))
         self.reply_text_widget.config(state="disabled")
         self.reply_box.pack(fill="both", expand=True, pady=(6, 0))
         if self.is_expanded:
@@ -573,7 +566,7 @@ class DynamicIslandApp:
     def set_state(self, mode: str, sub: str = "") -> None:
         if mode in STATE_COLORS:
             self.state_mode = mode
-        if sub:
+        if sub and self.idle_sub_id:
             try:
                 self.idle_canvas.itemconfig(self.idle_sub_id, text=f"• {sub[:12]}")
             except Exception:
@@ -664,10 +657,11 @@ class DynamicIslandApp:
         if not clean or self.is_busy:
             return
         self.is_busy = True
+        self.last_prompt = clean
         self.prompt_var.set("")
         self.set_state("thinking", "THINKING")
         self.send_btn.config(state="disabled")
-        self._show_reply_tray("Thinking...")
+        self._show_reply_tray("Thinking...", query=clean)
 
         def _worker():
             reply_text = ""
@@ -699,7 +693,7 @@ class DynamicIslandApp:
                 self.last_reply = reply_text
                 self.send_btn.config(state="normal")
                 self.set_state("done", "READY")
-                self._show_reply_tray(reply_text)
+                self._show_reply_tray(reply_text, query=clean)
                 self.root.after(1800, lambda: self.set_state("idle", "READY"))
 
             if not self._stop_all.is_set():
@@ -839,13 +833,21 @@ class DynamicIslandApp:
         ok, text = _upload_wav_for_transcription(wav_bytes, lang="auto")
         if not ok or not text:
             try:
-                import speech_recognition as sr
-                rec = sr.Recognizer()
-                with sr.AudioFile(io.BytesIO(wav_bytes)) as src:
-                    audio_data = rec.record(src)
-                text = rec.recognize_google(audio_data, language="en-IN")
+                from core import is_online, transcribe_wav_offline
+                if is_online():
+                    import speech_recognition as sr
+                    rec = sr.Recognizer()
+                    with sr.AudioFile(io.BytesIO(wav_bytes)) as src:
+                        audio_data = rec.record(src)
+                    text = rec.recognize_google(audio_data, language="en-IN")
+                if not text:
+                    _, text = transcribe_wav_offline(wav_bytes, lang="auto")
             except Exception:
-                text = ""
+                try:
+                    from core import transcribe_wav_offline
+                    _, text = transcribe_wav_offline(wav_bytes, lang="auto")
+                except Exception:
+                    text = ""
 
         if text:
             def _dispatch():

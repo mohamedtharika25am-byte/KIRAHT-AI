@@ -119,6 +119,52 @@ def _image_to_png_bytes(img: Image.Image, max_width: int = 0) -> bytes:
     return buf.getvalue()
 
 
+def is_error_reply(text: str) -> bool:
+    """Returns True if reply is an offline/error status notice rather than real vision content."""
+    low = (text or "").strip().lower()
+    if not low:
+        return True
+    markers = (
+        "requires online gemini access",
+        "no offline image support",
+        "needs a local vision model",
+        "text-only",
+        "offline mode active",
+        "circle vision error",
+        "gemini vision request failed",
+        "gemini api key missing",
+        "could not identify region",
+        "no circled image region",
+        "no speech detected",
+    )
+    return any(m in low for m in markers)
+
+
+def build_web_search_query(user_query: str, valid_answer: str) -> str:
+    """Builds a clean Google search query, never propagating error/offline status text."""
+    uq = (user_query or "").strip()
+    va = (valid_answer or "").strip()
+    if va and not is_error_reply(va):
+        candidate = f"{va.splitlines()[0][:100]} {uq}".strip() if uq else va.splitlines()[0][:120]
+        return candidate
+    if uq and not is_error_reply(uq):
+        return uq[:120]
+    return ""
+
+
+def save_crop_png_to_file(crop_png: bytes, dest_dir: Optional[str] = None) -> str:
+    """Saves cropped PNG bytes cleanly under ~/Pictures/Screenshots and returns the saved path."""
+    if not crop_png:
+        raise ValueError("No circled image bytes available to save.")
+    out_dir = dest_dir or os.path.join(os.path.expanduser("~"), "Pictures", "Screenshots")
+    os.makedirs(out_dir, exist_ok=True)
+    fname = f"kiraht_circle_{int(time.time())}.png"
+    fpath = os.path.join(out_dir, fname)
+    with open(fpath, "wb") as f:
+        f.write(crop_png)
+    return fpath
+
+
 def _ask_circle_vision(crop_png: bytes, full_png: bytes, prompt: str) -> str:
     """Queries running Web HUD /api/vision/circle or falls back directly to screen_brain."""
     payload = json.dumps({
@@ -172,16 +218,31 @@ class CircleSearchOverlay:
         self.dim_photo = ImageTk.PhotoImage(self.dim_img, master=self.win)
         self.canvas.create_image(0, 0, image=self.dim_photo, anchor="nw")
 
-        # Top hint badge
-        self.canvas.create_rectangle(
-            self.sw // 2 - 275, 14, self.sw // 2 + 275, 52,
-            fill="#061229", outline=BORDER_CYAN, width=2
-        )
-        self.canvas.create_text(
-            self.sw // 2, 33,
-            text="🎯 Circle anything on screen to identify or ask  •  Esc to cancel",
-            fill="#ecf8ff", font=("Segoe UI", -14, "bold")
-        )
+        # Top hint badge + clickable Full Screen button
+        top_bar = tk.Frame(self.canvas, bg=BORDER_CYAN, bd=0)
+        top_inner = tk.Frame(top_bar, bg="#061229", padx=12, pady=6)
+        top_inner.pack(fill="both", expand=True, padx=1, pady=1)
+
+        tk.Label(
+            top_inner,
+            text="🎯 Drag to Circle Anything  •  [F] Full Screen  •  Esc Cancel",
+            bg="#061229", fg="#ecf8ff", font=("Segoe UI", -13, "bold"),
+        ).pack(side="left", padx=(0, 10))
+
+        tk.Button(
+            top_inner, text="🖥️ Full Screen (F)", bg="#1f1447", fg="#e9d5ff",
+            activebackground="#342270", activeforeground="#ffffff",
+            relief="flat", bd=0, font=("Segoe UI", -12, "bold"),
+            padx=10, pady=3, cursor="hand2", command=self.select_full_screen,
+        ).pack(side="left", padx=(0, 6))
+
+        tk.Button(
+            top_inner, text="✕", bg="#14223d", fg="#94a3b8",
+            relief="flat", bd=0, font=("Segoe UI", -12, "bold"),
+            width=3, pady=3, cursor="hand2", command=self.close,
+        ).pack(side="left")
+
+        self.canvas.create_window(self.sw // 2, 16, window=top_bar, anchor="n")
 
         self.points: List[Tuple[int, int]] = []
         self.stroke_ids: List[int] = []
@@ -190,6 +251,8 @@ class CircleSearchOverlay:
         self.last_crop_png: bytes = b""
         self.last_full_png: bytes = _image_to_png_bytes(self.full_img, max_width=1280)
         self.last_reply: str = ""
+        self.last_valid_answer: str = ""
+        self.last_question: str = ""
         self.is_busy = False
         self.is_recording = False
         self._voice_stop = threading.Event()
@@ -200,6 +263,10 @@ class CircleSearchOverlay:
         self.canvas.bind("<B1-Motion>", self._on_mouse_move)
         self.canvas.bind("<ButtonRelease-1>", self._on_mouse_up)
         self.win.bind("<Escape>", lambda _e: self.close())
+        self.win.bind("<f>", self._on_hotkey_full_screen)
+        self.win.bind("<F>", self._on_hotkey_full_screen)
+        self.win.bind("<Control-f>", lambda _e: self.select_full_screen())
+        self.win.bind("<Control-F>", lambda _e: self.select_full_screen())
         self.win.focus_force()
 
     def _clear_selection_visuals(self) -> None:
@@ -218,6 +285,22 @@ class CircleSearchOverlay:
             except Exception:
                 pass
             self.popup_win = None
+
+    def _on_hotkey_full_screen(self, _event=None) -> None:
+        if getattr(self, "q_entry", None) is not None and self.win.focus_get() is self.q_entry:
+            return
+        self.select_full_screen()
+
+    def select_full_screen(self) -> None:
+        """Selects the entire frozen screen (0, 0, sw, sh) as the Circle-to-Search target."""
+        self._clear_selection_visuals()
+        self.points = [(0, 0), (self.sw, self.sh)]
+        self.last_crop_png = self.last_full_png
+        self.crop_photo = ImageTk.PhotoImage(self.full_img, master=self.win)
+        img_id = self.canvas.create_image(0, 0, image=self.crop_photo, anchor="nw")
+        rect_id = self.canvas.create_rectangle(3, 3, self.sw - 3, self.sh - 3, outline=ACCENT_PURPLE, width=4)
+        self.highlight_items.extend([img_id, rect_id])
+        self._show_question_bubble(24, 66, self.sw - 24, max(220, self.sh // 2 - 40))
 
     def _on_mouse_down(self, event) -> None:
         self._clear_selection_visuals()
@@ -317,6 +400,11 @@ class CircleSearchOverlay:
             padx=8, pady=3, cursor="hand2", command=self._open_web_search
         ).pack(side="left", padx=(0, 6))
         tk.Button(
+            tools_row, text="💾 Save", bg=BG_CARD, fg="#34d399",
+            relief="flat", bd=0, font=("Segoe UI", -11, "bold"),
+            padx=8, pady=3, cursor="hand2", command=self._save_crop
+        ).pack(side="left", padx=(0, 6))
+        tk.Button(
             tools_row, text="📋 Copy", bg=BG_CARD, fg="#cbd5e1",
             relief="flat", bd=0, font=("Segoe UI", -11, "bold"),
             padx=8, pady=3, cursor="hand2", command=self._copy_reply
@@ -330,11 +418,15 @@ class CircleSearchOverlay:
         self.popup_canvas_id = self.canvas.create_window(bx, by, window=frame, anchor="nw", width=bw)
         self.win.after(30, self.q_entry.focus_force)
 
-    def _set_reply(self, text: str) -> None:
+    def _set_reply(self, text: str, question: Optional[str] = None) -> None:
+        if question is not None:
+            self.last_question = question.strip()
         self.reply_wrap.pack(fill="both", expand=True, pady=(6, 0))
         self.reply_text.config(state="normal")
         self.reply_text.delete("1.0", "end")
-        self.reply_text.insert("1.0", text)
+        if self.last_question:
+            self.reply_text.insert("end", f"You: {self.last_question}\n")
+        self.reply_text.insert("end", text)
         self.reply_text.config(state="disabled")
 
     def _run_query(self, override_prompt: Optional[str] = None) -> None:
@@ -344,7 +436,7 @@ class CircleSearchOverlay:
         if not q:
             q = "Identify who or what is inside the circled region and explain briefly using surrounding screen context."
         self.is_busy = True
-        self._set_reply("🔍 Analyzing circled region with screen context...")
+        self._set_reply("🔍 Analyzing circled region with screen context...", question=q)
 
         def _worker():
             ans = _ask_circle_vision(self.last_crop_png, self.last_full_png, q)
@@ -352,7 +444,9 @@ class CircleSearchOverlay:
             def _done():
                 self.is_busy = False
                 self.last_reply = ans
-                self._set_reply(ans)
+                if not is_error_reply(ans):
+                    self.last_valid_answer = ans
+                self._set_reply(ans, question=q)
 
             try:
                 self.win.after(0, _done)
@@ -429,10 +523,26 @@ class CircleSearchOverlay:
                 try:
                     from floating_orb import _upload_wav_for_transcription
                     ok, txt = _upload_wav_for_transcription(wav_bytes, lang="auto")
-                    if ok:
+                    if ok and txt:
                         text = txt
                 except Exception:
                     pass
+                if not text:
+                    try:
+                        from core import is_online, transcribe_wav_offline
+                        if is_online():
+                            import speech_recognition as sr
+                            rec = sr.Recognizer()
+                            with sr.AudioFile(io.BytesIO(wav_bytes)) as src:
+                                text = rec.recognize_google(rec.record(src), language="en-IN")
+                        if not text:
+                            _, text = transcribe_wav_offline(wav_bytes, lang="auto")
+                    except Exception:
+                        try:
+                            from core import transcribe_wav_offline
+                            _, text = transcribe_wav_offline(wav_bytes, lang="auto")
+                        except Exception:
+                            pass
 
             def _after_rec():
                 self.is_recording = False
@@ -450,6 +560,15 @@ class CircleSearchOverlay:
 
         threading.Thread(target=_rec_worker, daemon=True).start()
 
+    def _save_crop(self) -> None:
+        if not self.last_crop_png:
+            return
+        try:
+            saved = save_crop_png_to_file(self.last_crop_png)
+            self._set_reply(f"💾 Saved image crop to:\n{saved}", question=self.last_question or None)
+        except Exception as exc:
+            self._set_reply(f"Save failed: {exc}")
+
     def _copy_reply(self) -> None:
         if not self.last_reply:
             return
@@ -457,11 +576,13 @@ class CircleSearchOverlay:
         self.win.clipboard_append(self.last_reply)
 
     def _open_web_search(self) -> None:
-        q = (self.last_reply or self.q_var.get() or "").strip()
-        if not q:
+        query = build_web_search_query(self.q_var.get(), self.last_valid_answer)
+        if not query:
+            self._set_reply(
+                "Type search keywords in the box above (e.g., name or error text) then click 🌐 Web Search, or click 💾 Save."
+            )
             return
-        first_line = q.splitlines()[0][:120]
-        webbrowser.open(f"https://www.google.com/search?q={urllib.parse.quote_plus(first_line)}")
+        webbrowser.open(f"https://www.google.com/search?q={urllib.parse.quote_plus(query)}")
 
     def close(self) -> None:
         self._voice_stop.set()

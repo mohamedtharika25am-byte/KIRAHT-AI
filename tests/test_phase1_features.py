@@ -121,12 +121,18 @@ class TestPhase1Features(unittest.TestCase):
         with patch.object(floating_orb.DynamicIslandApp, "_start_ipc_server", return_value=None), \
              patch.object(floating_orb.DynamicIslandApp, "_start_hotkey_listener", return_value=None):
             island = floating_orb.DynamicIslandApp(start_expanded=False)
+            self.assertEqual(island.IDLE_WIDTH, 148)
+            self.assertIsNone(island.idle_sub_id)
+            self.assertFalse(hasattr(island, "screen_btn"))
             self.assertTrue(island.request_toggle())
             self.assertTrue(island.is_expanded)
             # Immediate 2nd toggle within 0.45s must be debounced (stays open, no flicker!)
             self.assertFalse(island.request_toggle())
             self.assertTrue(island.is_expanded)
-            island._show_reply_tray("Ready.")
+            island._show_reply_tray("Ready.", query="test question")
+            rendered = island.reply_text_widget.get("1.0", "end")
+            self.assertIn("You: test question", rendered)
+            self.assertIn("Ready.", rendered)
             island.set_expanded(False)
             island.shutdown()
 
@@ -263,6 +269,20 @@ class TestPhase1Features(unittest.TestCase):
         pts = [(200, 150), (320, 280), (210, 270)]
         x1, y1, x2, y2 = circle_search.compute_circle_crop_box(pts, 1920, 1200, pad=20)
         self.assertEqual((x1, y1, x2, y2), (180, 130, 340, 300))
+
+        # Web search guard never sends error strings to Google Search
+        err_msg = "Sir, Circle-to-Search Vision requires online Gemini access."
+        self.assertTrue(circle_search.is_error_reply(err_msg))
+        self.assertEqual(circle_search.build_web_search_query("", err_msg), "")
+        self.assertEqual(circle_search.build_web_search_query("Albert Einstein", err_msg), "Albert Einstein")
+        self.assertEqual(circle_search.build_web_search_query("", "Ada Lovelace"), "Ada Lovelace")
+
+        # Save cropped PNG helper writes valid PNG file
+        with tempfile.TemporaryDirectory() as td:
+            saved_p = circle_search.save_crop_png_to_file(b"\x89PNG\r\n\x1a\n", dest_dir=td)
+            self.assertTrue(os.path.exists(saved_p))
+            with open(saved_p, "rb") as rf:
+                self.assertEqual(rf.read(), b"\x89PNG\r\n\x1a\n")
 
         fake_resp = type("Resp", (), {"text": "This photo shows Ada Lovelace."})()
         fake_client = type("Client", (), {"models": type("M", (), {"generate_content": staticmethod(lambda **_kw: fake_resp)})()})()

@@ -784,6 +784,93 @@ def search_web(query: str, max_results: int = 3) -> str:
         return ""
 
 
+_OFFLINE_WHISPER_LOCK = threading.Lock()
+_OFFLINE_WHISPER_MODEL: Any = None
+
+
+def transcribe_wav_offline(wav_bytes: bytes, lang: str = "auto") -> Tuple[bool, str]:
+    """Transcribes 16kHz/PCM WAV bytes completely offline via cached faster-whisper."""
+    global _OFFLINE_WHISPER_MODEL
+    if not wav_bytes or len(wav_bytes) < 44:
+        return False, ""
+    try:
+        import io
+        import wave
+        import numpy as np
+        from faster_whisper import WhisperModel
+
+        with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+            ch = wf.getnchannels()
+            sw = wf.getsampwidth()
+            rate = wf.getframerate()
+            frames = wf.readframes(wf.getnframes())
+
+        if not frames:
+            return False, ""
+
+        if sw == 2:
+            samples = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+        elif sw == 4:
+            samples = np.frombuffer(frames, dtype=np.int32).astype(np.float32) / 2147483648.0
+        else:
+            samples = (np.frombuffer(frames, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+
+        if ch > 1:
+            samples = samples.reshape(-1, ch).mean(axis=1)
+        if len(samples) == 0:
+            return False, ""
+
+        if rate != 16000:
+            target_len = int(len(samples) * 16000 / rate)
+            samples = np.interp(
+                np.linspace(0, len(samples), target_len, endpoint=False),
+                np.arange(len(samples)),
+                samples,
+            ).astype(np.float32)
+
+        samples = samples - float(np.mean(samples))
+        rms = float(np.sqrt(np.mean(samples * samples)))
+        if rms < 0.0005:
+            return False, ""
+        if 1e-4 < rms < 0.09:
+            samples = np.clip(samples * min(6.0, 0.09 / rms), -0.95, 0.95).astype(np.float32)
+
+        pad = np.zeros(int(16000 * 0.2), dtype=np.float32)
+        samples = np.concatenate([pad, samples, pad])
+
+        with _OFFLINE_WHISPER_LOCK:
+            if _OFFLINE_WHISPER_MODEL is None:
+                pref = (os.getenv("KIRAHT_WHISPER_MODEL") or "").strip()
+                for cand in [c for c in (pref, "small", "base", "tiny") if c]:
+                    try:
+                        _OFFLINE_WHISPER_MODEL = WhisperModel(
+                            cand, device="cpu", compute_type="int8", local_files_only=True
+                        )
+                        break
+                    except Exception:
+                        _OFFLINE_WHISPER_MODEL = None
+            model = _OFFLINE_WHISPER_MODEL
+
+        if model is None:
+            return False, ""
+
+        norm_lang = (lang or "auto").strip().lower()
+        w_lang = None if norm_lang in ("auto", "en-ta", "bilingual", "") else ("ta" if norm_lang.startswith("ta") else "en")
+        segments, _ = model.transcribe(
+            samples,
+            language=w_lang,
+            beam_size=4,
+            temperature=0.0,
+            condition_on_previous_text=False,
+            vad_filter=True,
+            vad_parameters={"threshold": 0.30, "min_silence_duration_ms": 250},
+        )
+        txt = " ".join(s.text.strip() for s in segments).strip()
+        return (bool(txt), txt)
+    except Exception:
+        return False, ""
+
+
 # =====================================================================
 # 6. MODEL CLIENTS (GEMINI & OLLAMA)
 # =====================================================================
@@ -951,6 +1038,7 @@ def warm_up_clients() -> None:
 def get_gemini_client():
     """Initializes and caches Google GenAI client if GEMINI_API_KEY is configured in .env."""
     global _CACHED_GEMINI_CLIENT, _CACHED_GEMINI_KEY
+    load_dotenv(os.path.join(BASE_DIR, ".env"))
     load_dotenv()
     key = os.getenv("GEMINI_API_KEY", "").strip()
     model = _resolve_gemini_model()

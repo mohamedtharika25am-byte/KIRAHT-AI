@@ -180,12 +180,56 @@ def save_frame_preview(frame: ScreenFrame) -> Optional[str]:
         return None
 
 
+def _try_ollama_vision(
+    prompt: str,
+    images_png: List[bytes],
+    call_me: str = "Sir",
+) -> Tuple[Optional[str], List[str]]:
+    """
+    Attempts offline multimodal analysis via any installed Ollama vision model
+    (e.g. qwen2.5vl, llava, moondream, minicpm-v, llama3.2-vision).
+    Returns (reply_or_none, installed_model_names).
+    """
+    vision_markers = ("vl", "vision", "llava", "moondream", "minicpm", "bakllava", "gemma3")
+    installed: List[str] = []
+    try:
+        from core import get_ollama_client, is_ollama_connected
+        if not is_ollama_connected():
+            return None, installed
+        client, _, _ = get_ollama_client()
+        listing = client.list()
+        raw_models = getattr(listing, "models", None) or (listing.get("models", []) if isinstance(listing, dict) else [])
+        for item in raw_models:
+            name = str(getattr(item, "model", None) or (item.get("model") or item.get("name") if isinstance(item, dict) else "") or "").strip()
+            if name:
+                installed.append(name)
+
+        vision_models = [m for m in installed if any(k in m.lower() for k in vision_markers)]
+        if not vision_models:
+            return None, installed
+
+        resp = client.chat(
+            model=vision_models[0],
+            messages=[{
+                "role": "user",
+                "content": f"Address user as '{call_me}'. {prompt}",
+                "images": images_png,
+            }],
+        )
+        msg = getattr(resp, "message", None)
+        content = getattr(msg, "content", None) if msg is not None else (resp.get("message", {}).get("content") if isinstance(resp, dict) else "")
+        txt = str(content or "").strip()
+        return (txt or None), installed
+    except Exception:
+        return None, installed
+
+
 def reason_over_screen(
     user_prompt: str,
     call_me: str = "Sir",
     execute_action: bool = False,
 ) -> Dict[str, Any]:
-    """Analyzes the live current screen + Windows UIA tree via Gemini Multimodal Vision."""
+    """Analyzes the live current screen + Windows UIA tree via Gemini Multimodal Vision or local Ollama Vision."""
     from core import get_gemini_client, _resolve_gemini_model, is_online
     from system_tools import click_screen_coords, scroll_screen
 
@@ -195,8 +239,9 @@ def reason_over_screen(
 
     uia_block = frame.uia_summary or "(No UIA accessibility tree exposed; rely on screen image.)"
     client, _ = get_gemini_client()
+    online = is_online()
 
-    if client is not None and is_online():
+    if client is not None and online:
         try:
             from google.genai import types
             action_rules = (
@@ -214,7 +259,7 @@ def reason_over_screen(
                 f"Address user as '{call_me}'. {action_rules}"
             )
             raw_text = ""
-            for model_name in ("gemini-3.5-flash-lite", _resolve_gemini_model(), "gemini-3.1-flash-lite"):
+            for model_name in (_resolve_gemini_model(), "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash"):
                 try:
                     resp = client.models.generate_content(
                         model=model_name,
@@ -277,9 +322,18 @@ def reason_over_screen(
             print(f"[!] ScreenBrain vision warning: {exc}")
 
     shot_path = save_frame_preview(frame)
+    local_ans, installed_models = _try_ollama_vision(user_prompt, [frame.png_bytes], call_me=call_me)
+    if local_ans:
+        return {"status": "success", "reply": local_ans, "screenshot_path": shot_path}
+
+    model_note = (
+        f"Local Ollama ({', '.join(installed_models)}) is text-only; run 'ollama pull qwen2.5vl:3b' for offline image vision."
+        if installed_models
+        else "Vision analysis needs online Gemini access or a local Ollama vision model."
+    )
     return {
         "status": "offline",
-        "reply": f"{call_me}, captured current screen '{frame.title}' ({len(frame.uia_elements or [])} UI elements read), but Vision analysis needs online Gemini access.",
+        "reply": f"{call_me}, captured screen '{frame.title}' ({len(frame.uia_elements or [])} UI elements), {model_note}",
         "screenshot_path": shot_path,
     }
 
@@ -305,7 +359,9 @@ def reason_over_screen_region(
     )
 
     client, _ = get_gemini_client()
-    if client is not None and is_online():
+    online = is_online()
+    last_err = ""
+    if client is not None and online:
         try:
             from google.genai import types
             parts = [types.Part.from_bytes(data=crop_png_bytes, mime_type="image/png")]
@@ -321,7 +377,7 @@ def reason_over_screen_region(
             )
             parts.append(full_prompt)
 
-            for model_name in ("gemini-3.5-flash-lite", _resolve_gemini_model(), "gemini-3.1-flash-lite"):
+            for model_name in (_resolve_gemini_model(), "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash"):
                 try:
                     resp = client.models.generate_content(
                         model=model_name,
@@ -331,12 +387,30 @@ def reason_over_screen_region(
                     txt = (getattr(resp, "text", None) or "").strip()
                     if txt:
                         return {"status": "success", "reply": txt}
-                except Exception:
+                except Exception as me:
+                    last_err = str(me)
                     continue
         except Exception as exc:
+            last_err = str(exc)
             print(f"[!] Circle Vision error: {exc}")
 
+    imgs = [crop_png_bytes] + ([context_png_bytes] if context_png_bytes else [])
+    local_ans, installed_models = _try_ollama_vision(prompt, imgs, call_me=call_me)
+    if local_ans:
+        return {"status": "success", "reply": local_ans}
+
+    if not online:
+        hint = (
+            f" Local model '{installed_models[0]}' is text-only (no offline image support). Connect online or install 'ollama pull qwen2.5vl:3b'."
+            if installed_models
+            else " Connect online for Gemini Vision, or save the crop with 💾 Save."
+        )
+        return {"status": "offline", "reply": f"{call_me}, offline mode active —{hint}"}
+
+    if client is None:
+        return {"status": "offline", "reply": f"{call_me}, Gemini API key missing or invalid in .env."}
+
     return {
-        "status": "offline",
-        "reply": f"{call_me}, Circle-to-Search Vision requires online Gemini access.",
+        "status": "error",
+        "reply": f"{call_me}, Gemini Vision request failed ({last_err[:110] or 'quota/network error'}). You can use 🌐 Web Search with keywords or 💾 Save.",
     }
