@@ -46,6 +46,7 @@ VK_C = 0x43
 VK_K = 0x4B
 VK_S = 0x53
 VK_D = 0x44
+VK_V = 0x56
 VK_SPACE = 0x20
 VK_CONTROL = 0x11
 VK_MENU = 0x12       # Alt
@@ -71,6 +72,7 @@ HK_DIAG_CS = 303      # Ctrl + Shift + D
 
 HK_ORB_ALT_SPACE = 400  # Alt + Space (Floating Orb)
 HK_CIRCLE_CSC = 401     # Ctrl + Shift + C (Circle to Search)
+HK_VOICE_ALT_V = 402    # Alt + V (Dedicated Voice Trigger)
 
 _hotkey_thread = None
 _poller_thread = None
@@ -275,6 +277,28 @@ def _trigger_orb_toggle():
         print(f"[!] Floating Orb Alt+Space trigger error: {e}")
 
 
+def _trigger_voice_hotkey():
+    """Dedicated Alt+V trigger: starts voice capture on running pill or launches pill."""
+    global _last_trigger_time
+    with _trigger_lock:
+        now = time.time()
+        if now - _last_trigger_time < 0.5:
+            return
+        _last_trigger_time = now
+
+    _attach_thread_to_input_desktop()
+    try:
+        from floating_orb import send_orb_ipc_command, launch_orb_process
+        if send_orb_ipc_command("PING"):
+            # Floating pill already owns Alt+V via RegisterHotKey; do not double-trigger
+            return
+        launch_orb_process(expanded=True)
+        time.sleep(0.55)
+        send_orb_ipc_command("VOICE", timeout=0.5)
+    except Exception as e:
+        print(f"[!] Voice Alt+V trigger error: {e}")
+
+
 def _trigger_circle_search():
     """Launches KIRAHT Circle to Search overlay via Ctrl+Shift+C."""
     global _last_trigger_time
@@ -319,10 +343,19 @@ def _poller_worker(stop_evt: threading.Event):
             d = _is_down(VK_D)
             s = _is_down(VK_S)
             c = _is_down(VK_C)
+            v = _is_down(VK_V)
             space = _is_down(VK_SPACE)
 
             if ctrl and shift and c and not alt and not win:
                 threading.Thread(target=_trigger_circle_search, daemon=True).start()
+                time.sleep(0.5)
+            elif alt and v and not ctrl and not shift and not win:
+                try:
+                    from floating_orb import send_orb_ipc_command
+                    if not send_orb_ipc_command("PING", timeout=0.12):
+                        threading.Thread(target=_trigger_voice_hotkey, daemon=True).start()
+                except Exception:
+                    pass
                 time.sleep(0.5)
             elif alt and space and not ctrl and not shift and not win:
                 # Only launch if floating_orb isn't already active

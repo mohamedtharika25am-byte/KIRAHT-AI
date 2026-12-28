@@ -55,9 +55,11 @@ STATE_COLORS = {
 MOD_ALT = 0x0001
 MOD_NOREPEAT = 0x4000
 VK_SPACE = 0x20
+VK_V = 0x56
 VK_MENU = 0x12
 WM_HOTKEY = 0x0312
 HK_ALT_SPACE = 9101
+HK_ALT_V = 9102
 
 _user32 = ctypes.windll.user32 if sys.platform == "win32" else None
 _gdi32 = ctypes.windll.gdi32 if sys.platform == "win32" else None
@@ -451,7 +453,7 @@ class DynamicIslandApp:
         )
         self.menu.add_command(label="⚡ Command Bar (Alt+Space)", command=lambda: self.set_expanded(not self.is_expanded))
         self.menu.add_command(label="🎯 Circle / Screen Search (Ctrl+Shift+C)", command=self._launch_circle_search)
-        self.menu.add_command(label="🎙️ Voice Command", command=self._start_voice_from_menu)
+        self.menu.add_command(label="🎙️ Voice Command (Alt+V)", command=self._start_voice_from_menu)
         self.menu.add_command(label="🌐 Open Full Web HUD", command=self._open_full_hud)
         self.menu.add_separator()
         self.menu.add_command(label="🔄 Reset Top-Center Position", command=self._reset_center_pos)
@@ -719,6 +721,17 @@ class DynamicIslandApp:
             except Exception:
                 pass
 
+    def _toggle_voice_hotkey(self) -> None:
+        """Global Alt+V handler: expands pill if collapsed and toggles voice recording."""
+        if self.is_recording:
+            self._voice_stop_event.set()
+            return
+        if not self.is_expanded:
+            self.set_expanded(True)
+            self.root.after(120, self._toggle_voice_capture)
+        else:
+            self._toggle_voice_capture()
+
     def _start_voice_from_menu(self) -> None:
         self.set_expanded(True)
         if not self.is_recording:
@@ -890,6 +903,8 @@ class DynamicIslandApp:
                             self.root.after(0, lambda: self.set_expanded(False))
                         elif cmd_raw == "CIRCLE":
                             self.root.after(0, self._launch_circle_search)
+                        elif cmd_raw == "VOICE":
+                            self.root.after(0, self._toggle_voice_hotkey)
                         elif cmd_raw.startswith("HIGHLIGHT "):
                             parts = raw.split(None, 3)
                             if len(parts) >= 3:
@@ -916,34 +931,48 @@ class DynamicIslandApp:
                 try:
                     alt_down = bool(_user32.GetAsyncKeyState(VK_MENU) & 0x8000)
                     space_down = bool(_user32.GetAsyncKeyState(VK_SPACE) & 0x8000)
+                    v_down = bool(_user32.GetAsyncKeyState(VK_V) & 0x8000)
                     if alt_down and space_down:
                         self.root.after(0, self.request_toggle)
+                        time.sleep(0.45)
+                    elif alt_down and v_down:
+                        self.root.after(0, self._toggle_voice_hotkey)
                         time.sleep(0.45)
                 except Exception:
                     pass
                 time.sleep(0.05)
 
         def _win32_hotkey_loop():
-            registered = False
+            reg_space = False
+            reg_v = False
             try:
-                registered = bool(_user32.RegisterHotKey(None, HK_ALT_SPACE, MOD_ALT | MOD_NOREPEAT, VK_SPACE))
-                if registered:
+                reg_space = bool(_user32.RegisterHotKey(None, HK_ALT_SPACE, MOD_ALT | MOD_NOREPEAT, VK_SPACE))
+                reg_v = bool(_user32.RegisterHotKey(None, HK_ALT_V, MOD_ALT | MOD_NOREPEAT, VK_V))
+                if reg_space or reg_v:
                     msg = wintypes.MSG()
                     while not self._stop_all.is_set() and _user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-                        if msg.message == WM_HOTKEY and msg.wParam == HK_ALT_SPACE:
-                            self.root.after(0, self.request_toggle)
+                        if msg.message == WM_HOTKEY:
+                            if msg.wParam == HK_ALT_SPACE:
+                                self.root.after(0, self.request_toggle)
+                            elif msg.wParam == HK_ALT_V:
+                                self.root.after(0, self._toggle_voice_hotkey)
                         _user32.TranslateMessage(ctypes.byref(msg))
                         _user32.DispatchMessageW(ctypes.byref(msg))
                 else:
                     # Only activate poller if OS RegisterHotKey failed
                     _fallback_poller()
             except Exception:
-                if not registered:
+                if not (reg_space or reg_v):
                     _fallback_poller()
             finally:
-                if registered:
+                if reg_space:
                     try:
                         _user32.UnregisterHotKey(None, HK_ALT_SPACE)
+                    except Exception:
+                        pass
+                if reg_v:
+                    try:
+                        _user32.UnregisterHotKey(None, HK_ALT_V)
                     except Exception:
                         pass
 
