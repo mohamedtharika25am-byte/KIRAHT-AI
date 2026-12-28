@@ -225,7 +225,7 @@ class CircleSearchOverlay:
 
         tk.Label(
             top_inner,
-            text="🎯 Drag to Circle Anything  •  [F] Full Screen  •  Esc Cancel",
+            text="🎯 Drag to Circle Anything  •  Esc Cancel",
             bg="#061229", fg="#ecf8ff", font=("Segoe UI", -13, "bold"),
         ).pack(side="left", padx=(0, 10))
 
