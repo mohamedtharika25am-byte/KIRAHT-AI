@@ -488,11 +488,18 @@ class DynamicIslandApp:
         ).pack(side="left", padx=(6, 0))
 
         self.ctx_actions_row = tk.Frame(self.ctx_inner, bg="#090e1a")
-        tk.Button(
+        self.ctx_taskmgr_btn = tk.Button(
+            self.ctx_actions_row, text="🛠️ Task Manager", bg="#3b2608", fg="#fde68a",
+            activebackground="#593a0c", activeforeground="#ffffff",
+            relief="flat", bd=0, font=("Segoe UI", 9, "bold"),
+            padx=10, pady=4, cursor="hand2", command=self._open_task_manager
+        )
+        self.ctx_hud_btn = tk.Button(
             self.ctx_actions_row, text="🌐 Open Web HUD", bg="#131e33", fg="#38bdf8",
             relief="flat", bd=0, font=("Segoe UI", 9, "bold"),
             padx=10, pady=4, cursor="hand2", command=self._open_full_hud
-        ).pack(side="left", padx=(0, 6))
+        )
+        self.ctx_hud_btn.pack(side="left", padx=(0, 6))
         tk.Button(
             self.ctx_actions_row, text="Dismiss", bg="#131c2e", fg="#94a3b8",
             relief="flat", bd=0, font=("Segoe UI", 9, "bold"),
@@ -782,11 +789,14 @@ class DynamicIslandApp:
 
         self.ctx_reply_row.pack_forget()
         self.ctx_actions_row.pack_forget()
+        self.ctx_taskmgr_btn.pack_forget()
         if ev.get("can_reply"):
             self.ctx_reply_var.set("")
             self.ctx_reply_row.pack(fill="x")
             self.root.after(40, self.ctx_reply_entry.focus_force)
         else:
+            if ev.get("kind") == "alert":
+                self.ctx_taskmgr_btn.pack(side="left", padx=(0, 6), before=self.ctx_hud_btn)
             self.ctx_actions_row.pack(fill="x")
 
         self._hide_all_island_views()
@@ -973,6 +983,13 @@ class DynamicIslandApp:
         except Exception:
             pass
         self.root.after(45, self._animate_loop)
+
+    def _open_task_manager(self) -> None:
+        try:
+            subprocess.Popen(["taskmgr.exe"])
+        except Exception:
+            pass
+        self.dismiss_island_event()
 
     def _open_full_hud(self) -> None:
         try:

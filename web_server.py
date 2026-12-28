@@ -325,6 +325,17 @@ async def post_orb_launch(request: Request):
         return {"status": "error", "message": str(e)}
 
 
+@app.post("/api/system/taskmanager")
+async def post_open_task_manager():
+    """Opens Windows Task Manager so the user can inspect and close high CPU/RAM apps."""
+    try:
+        import subprocess
+        subprocess.Popen(["taskmgr.exe"])
+        return {"status": "success", "message": "Task Manager opened."}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
 @app.post("/api/vision/screen")
 async def post_vision_screen(request: Request):
     """On-demand Current Screen Vision endpoint."""

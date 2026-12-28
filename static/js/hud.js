@@ -1031,6 +1031,20 @@
       sendWebSocket({ type: 'guardian_action', action: 'inspect', top_processes: procs });
     };
 
+    const btnTaskMgr = document.createElement('button');
+    btnTaskMgr.className = 'btn-reminder-action btn-reminder-accept';
+    btnTaskMgr.type = 'button';
+    btnTaskMgr.style.cssText = 'border-color:#f59e0b; color:#fde68a;';
+    btnTaskMgr.innerHTML = '🛠️ TASK MANAGER';
+    btnTaskMgr.onclick = async function () {
+      try {
+        await fetch('/api/system/taskmanager', { method: 'POST' });
+        showVoiceToast('🛠️ Opening Windows Task Manager...', 'info');
+      } catch (e) {
+        showVoiceToast('⚠️ Could not open Task Manager', 'error');
+      }
+    };
+
     const btnDismiss = document.createElement('button');
     btnDismiss.className = 'btn-reminder-action btn-reminder-deny';
     btnDismiss.type = 'button';
@@ -1039,6 +1053,7 @@
       card.remove();
     };
 
+    actionsRow.appendChild(btnTaskMgr);
     actionsRow.appendChild(btnInspect);
     actionsRow.appendChild(btnDismiss);
     contentEl.appendChild(actionsRow);
