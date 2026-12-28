@@ -258,16 +258,16 @@ def _spawn_click_through_highlight(x: int, y: int, label: str = "TARGET") -> Non
 class DynamicIslandApp:
     """
     Slim VoiceOS-style Laptop Dynamic Island:
-    - Idle capsule: 280x46 physical px
-    - Command bar: 540x58 physical px (single slim row, zero screen bloat)
-    - With reply strip: 540x186 physical px
+    - Idle capsule: 136x40 physical px (logo + KIRAHT only, exact 1:1 rounded border)
+    - Command bar: 500x54 physical px (single slim rounded row, zero overflow)
+    - With reply strip: 500x188 physical px (uniform rounded cyan border)
     """
 
-    IDLE_WIDTH = 148
-    IDLE_HEIGHT = 44
-    BAR_WIDTH = 540
-    BAR_HEIGHT = 56
-    REPLY_HEIGHT = 200
+    IDLE_WIDTH = 136
+    IDLE_HEIGHT = 40
+    BAR_WIDTH = 500
+    BAR_HEIGHT = 54
+    REPLY_HEIGHT = 188
 
     def __init__(self, start_expanded: bool = False):
         ensure_dpi_aware()
@@ -303,7 +303,7 @@ class DynamicIslandApp:
         self._build_command_bar()
         self._build_context_menu()
 
-        self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, 48)
+        self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, self.IDLE_HEIGHT)
         self.root.bind("<Control-k>", self._on_ctrl_k)
         self.root.bind("<Control-K>", self._on_ctrl_k)
         self._start_ipc_server()
@@ -328,11 +328,19 @@ class DynamicIslandApp:
         except Exception:
             return None
 
-    def _render_pill_bg(self, w: int, h: int, color: str) -> ImageTk.PhotoImage:
+    def _render_pill_bg(self, w: int, h: int, color: str, radius: Optional[int] = None) -> ImageTk.PhotoImage:
+        """Renders an antialiased rounded-rectangle pill/card background matching exact Win32 region radius."""
         sw, sh = w * 2, h * 2
+        eff_r = int(radius if radius is not None else h)
         im = Image.new("RGB", (sw, sh), (5, 13, 31))
         d = ImageDraw.Draw(im)
-        d.rounded_rectangle((2, 2, sw - 3, sh - 3), radius=sh - 6, fill=(7, 17, 40), outline=color, width=4)
+        d.rounded_rectangle(
+            (2, 2, sw - 3, sh - 3),
+            radius=min(eff_r, sh // 2) * 2 - 2 if eff_r < h else sh - 6,
+            fill=(7, 17, 40),
+            outline=color,
+            width=3,
+        )
         im = im.resize((w, h), Image.Resampling.LANCZOS)
         return ImageTk.PhotoImage(im)
 
@@ -351,23 +359,25 @@ class DynamicIslandApp:
         )
         self.idle_canvas.pack(fill="both", expand=True)
 
-        self.pill_bg_photo = self._render_pill_bg(self.IDLE_WIDTH, self.IDLE_HEIGHT, STATE_COLORS["idle"])
+        self.pill_bg_photo = self._render_pill_bg(
+            self.IDLE_WIDTH, self.IDLE_HEIGHT, STATE_COLORS["idle"], radius=self.IDLE_HEIGHT
+        )
         self.idle_canvas.create_image(0, 0, image=self.pill_bg_photo, anchor="nw")
 
         self.ring_oval = self.idle_canvas.create_oval(
-            8, 6, 38, 36, outline=STATE_COLORS["idle"], width=2, fill="#040b1c"
+            8, 6, 34, 32, outline=STATE_COLORS["idle"], width=2, fill="#040b1c"
         )
         self.ring_arc = self.idle_canvas.create_arc(
-            6, 4, 40, 38, start=0, extent=115, style="arc", outline="#ffffff", width=2
+            6, 4, 36, 34, start=0, extent=115, style="arc", outline="#ffffff", width=2
         )
-        self.logo_photo = self._load_circular_logo(26)
+        self.logo_photo = self._load_circular_logo(22)
         if self.logo_photo:
-            self.idle_canvas.create_image(23, 21, image=self.logo_photo)
+            self.idle_canvas.create_image(21, 19, image=self.logo_photo)
         else:
-            self.idle_canvas.create_text(23, 21, text="K", fill="#00f3ff", font=("Segoe UI", -15, "bold"))
+            self.idle_canvas.create_text(21, 19, text="K", fill="#00f3ff", font=("Segoe UI", -13, "bold"))
 
         self.idle_canvas.create_text(
-            52, 22, text="KIRAHT", fill="#ffffff", anchor="w", font=("Segoe UI", -15, "bold")
+            44, 20, text="KIRAHT", fill="#ffffff", anchor="w", font=("Segoe UI", -14, "bold")
         )
 
         self.idle_canvas.bind("<ButtonPress-1>", self._on_press)
@@ -377,26 +387,52 @@ class DynamicIslandApp:
         self.idle_canvas.bind("<Button-3>", self._on_right_click)
 
     def _build_command_bar(self) -> None:
-        self.drawer_outer = tk.Frame(self.root, bg=BORDER_CYAN, bd=0)
-        self.drawer_frame = tk.Frame(self.drawer_outer, bg=BG_DARK, bd=0, padx=10, pady=8)
-        self.drawer_frame.pack(fill="both", expand=True, padx=2, pady=2)
+        self.drawer_outer = tk.Canvas(
+            self.root,
+            width=self.BAR_WIDTH,
+            height=self.BAR_HEIGHT,
+            bg=BG_DARK,
+            highlightthickness=0,
+            bd=0,
+        )
+        self.bar_bg_photo = self._render_pill_bg(
+            self.BAR_WIDTH, self.BAR_HEIGHT, BORDER_CYAN, radius=self.BAR_HEIGHT
+        )
+        self.reply_bg_photo = self._render_pill_bg(
+            self.BAR_WIDTH, self.REPLY_HEIGHT, BORDER_CYAN, radius=28
+        )
+        self.drawer_bg_id = self.drawer_outer.create_image(0, 0, image=self.bar_bg_photo, anchor="nw")
+
+        # Inner content sits cleanly inside the rounded border with generous corner padding
+        self.drawer_frame = tk.Frame(self.drawer_outer, bg="#071128", bd=0)
+        self.drawer_win_id = self.drawer_outer.create_window(
+            18, 8, window=self.drawer_frame, anchor="nw", width=self.BAR_WIDTH - 36, height=self.BAR_HEIGHT - 16
+        )
 
         # Single compact VoiceOS command row
-        inp_row = tk.Frame(self.drawer_frame, bg=BG_DARK)
-        inp_row.pack(fill="x")
+        inp_row = tk.Frame(self.drawer_frame, bg="#071128")
+        inp_row.pack(fill="x", expand=False)
 
-        if self.logo_photo:
-            logo_lbl = tk.Label(inp_row, image=self.logo_photo, bg=BG_DARK, cursor="fleur")
-            logo_lbl.pack(side="left", padx=(2, 8))
-            logo_lbl.bind("<ButtonPress-1>", self._on_press)
-            logo_lbl.bind("<B1-Motion>", self._on_drag)
-            logo_lbl.bind("<ButtonRelease-1>", self._on_drawer_header_release)
+        self.drawer_logo_photo = self._load_circular_logo(26)
+        logo_img = self.drawer_logo_photo or self.logo_photo
+        if logo_img:
+            self.drawer_logo_lbl = tk.Label(inp_row, image=logo_img, bg="#071128", cursor="hand2")
+        else:
+            self.drawer_logo_lbl = tk.Label(
+                inp_row, text="K", bg="#071128", fg=BORDER_CYAN, font=("Segoe UI", 11, "bold"), cursor="hand2"
+            )
+        self.drawer_logo_lbl.pack(side="left", padx=(2, 8))
+        self.drawer_logo_lbl.bind("<ButtonPress-1>", self._on_press)
+        self.drawer_logo_lbl.bind("<B1-Motion>", self._on_drag)
+        self.drawer_logo_lbl.bind("<ButtonRelease-1>", self._on_drawer_header_release)
+        self.drawer_logo_lbl.bind("<Double-Button-1>", lambda _e: self._open_full_hud())
+        self.drawer_logo_lbl.bind("<Button-3>", self._on_right_click)
 
         self.prompt_var = tk.StringVar()
         self.entry = tk.Entry(
             inp_row, textvariable=self.prompt_var,
             bg=BG_CARD, fg="#ffffff", insertbackground=BORDER_CYAN,
-            relief="flat", bd=6, font=("Segoe UI", 10)
+            relief="flat", bd=5, font=("Segoe UI", 10)
         )
         self.entry.pack(side="left", fill="x", expand=True)
         self.entry.bind("<Return>", lambda _e: self._submit_prompt_async(self.prompt_var.get(), from_voice=False))
@@ -406,7 +442,7 @@ class DynamicIslandApp:
             inp_row, text="🎯", bg="#1a1238", fg="#00f3ff",
             activebackground="#2d2063", activeforeground="#ffffff",
             relief="flat", bd=0, font=("Segoe UI", 10),
-            width=3, pady=5, cursor="hand2",
+            width=3, pady=4, cursor="hand2",
             command=self._launch_circle_search
         )
         self.vision_btn.pack(side="left", padx=(6, 4))
@@ -415,7 +451,7 @@ class DynamicIslandApp:
             inp_row, text="🎙️", bg="#0f2854", fg="#ffffff",
             activebackground="#7a1639", activeforeground="#ffffff",
             relief="flat", bd=0, font=("Segoe UI", 10),
-            width=3, pady=5, cursor="hand2",
+            width=3, pady=4, cursor="hand2",
             command=self._toggle_voice_capture
         )
         self.mic_btn.pack(side="left", padx=(0, 4))
@@ -424,7 +460,7 @@ class DynamicIslandApp:
             inp_row, text="➔", bg=BORDER_CYAN, fg="#040814",
             activebackground="#67faff", activeforeground="#040814",
             relief="flat", bd=0, font=("Segoe UI", 10, "bold"),
-            width=3, pady=5, cursor="hand2",
+            width=3, pady=4, cursor="hand2",
             command=lambda: self._submit_prompt_async(self.prompt_var.get(), from_voice=False)
         )
         self.send_btn.pack(side="left", padx=(0, 4))
@@ -433,14 +469,14 @@ class DynamicIslandApp:
             inp_row, text="✕", bg="#14223d", fg="#94a3b8",
             activebackground="#4c0f24", activeforeground="#ff5e7e",
             relief="flat", bd=0, font=("Segoe UI", 9, "bold"),
-            width=3, pady=6, cursor="hand2", command=lambda: self.set_expanded(False)
+            width=3, pady=5, cursor="hand2", command=lambda: self.set_expanded(False)
         ).pack(side="left")
 
         # Optional compact reply tray (hidden until a reply arrives!)
         self.reply_box = tk.Frame(self.drawer_frame, bg=BG_REPLY, padx=10, pady=6)
         self.reply_text_widget = tk.Text(
             self.reply_box, bg=BG_REPLY, fg=TEXT_PRIMARY, wrap="word",
-            relief="flat", bd=0, font=("Segoe UI", 9), height=6
+            relief="flat", bd=0, font=("Segoe UI", 9), height=5
         )
         self.reply_text_widget.tag_configure("q_tag", foreground="#38bdf8", font=("Segoe UI", 9, "bold"))
         self.reply_text_widget.tag_configure("a_tag", foreground=TEXT_PRIMARY, font=("Segoe UI", 9))
@@ -471,11 +507,19 @@ class DynamicIslandApp:
         self.reply_text_widget.config(state="disabled")
         self.reply_box.pack(fill="both", expand=True, pady=(6, 0))
         if self.is_expanded:
-            self._place_window(self.BAR_WIDTH, self.REPLY_HEIGHT, 26)
+            self.drawer_outer.config(width=self.BAR_WIDTH, height=self.REPLY_HEIGHT)
+            self.drawer_outer.itemconfig(self.drawer_bg_id, image=self.reply_bg_photo)
+            self.drawer_outer.coords(self.drawer_win_id, 16, 10)
+            self.drawer_outer.itemconfig(self.drawer_win_id, width=self.BAR_WIDTH - 32, height=self.REPLY_HEIGHT - 20)
+            self._place_window(self.BAR_WIDTH, self.REPLY_HEIGHT, 28)
 
     def _hide_reply_tray(self) -> None:
         self.has_reply = False
         self.reply_box.pack_forget()
+        self.drawer_outer.config(width=self.BAR_WIDTH, height=self.BAR_HEIGHT)
+        self.drawer_outer.itemconfig(self.drawer_bg_id, image=self.bar_bg_photo)
+        self.drawer_outer.coords(self.drawer_win_id, 18, 8)
+        self.drawer_outer.itemconfig(self.drawer_win_id, width=self.BAR_WIDTH - 36, height=self.BAR_HEIGHT - 16)
 
     def _place_window(self, w: int, h: int, radius: int) -> None:
         if self.custom_x is not None:
@@ -492,9 +536,13 @@ class DynamicIslandApp:
         self.custom_x = None
         self.custom_y = 8
         if self.is_expanded:
-            self._place_window(self.BAR_WIDTH, self.REPLY_HEIGHT if self.has_reply else self.BAR_HEIGHT, 26 if self.has_reply else 44)
+            self._place_window(
+                self.BAR_WIDTH,
+                self.REPLY_HEIGHT if self.has_reply else self.BAR_HEIGHT,
+                28 if self.has_reply else self.BAR_HEIGHT,
+            )
         else:
-            self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, 46)
+            self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, self.IDLE_HEIGHT)
 
     def _on_press(self, event) -> None:
         self._drag_start = (event.x_root, event.y_root)
@@ -556,14 +604,14 @@ class DynamicIslandApp:
             self.idle_frame.pack_forget()
             self._hide_reply_tray()
             self.drawer_outer.pack(fill="both", expand=True)
-            self._place_window(self.BAR_WIDTH, self.BAR_HEIGHT, 44)
+            self._place_window(self.BAR_WIDTH, self.BAR_HEIGHT, self.BAR_HEIGHT)
             _force_window_foreground(self.root.winfo_id())
             self.root.after(25, self.entry.focus_force)
             self.entry.icursor("end")
         else:
             self.drawer_outer.pack_forget()
             self.idle_frame.pack(fill="both", expand=True)
-            self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, 48)
+            self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, self.IDLE_HEIGHT)
 
     def set_state(self, mode: str, sub: str = "") -> None:
         if mode in STATE_COLORS:
@@ -1011,8 +1059,30 @@ def launch_orb_process(expanded: bool = False) -> None:
         pass
 
 
+_SINGLE_INSTANCE_MUTEX = None
+
+
+def _acquire_single_instance_mutex() -> bool:
+    """Guarantees strictly one KIRAHT Dynamic Island process runs at a time."""
+    global _SINGLE_INSTANCE_MUTEX
+    if sys.platform != "win32" or not _kernel32:
+        return True
+    try:
+        mutex = _kernel32.CreateMutexW(None, False, "Local\\KIRAHT_DynamicIsland_SingleInstance")
+        if mutex:
+            _SINGLE_INSTANCE_MUTEX = mutex
+            if _kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+                return False
+    except Exception:
+        pass
+    return True
+
+
 if __name__ == "__main__":
     start_exp = "--expanded" in sys.argv
+    if not _acquire_single_instance_mutex():
+        send_orb_ipc_command("SHOW" if start_exp else "TOGGLE")
+        sys.exit(0)
     if send_orb_ipc_command("SHOW" if start_exp else "TOGGLE"):
         sys.exit(0)
     app = DynamicIslandApp(start_expanded=start_exp)
