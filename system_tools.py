@@ -2046,16 +2046,92 @@ def adjust_screen_brightness(delta: int, call_me: str = "Sir") -> str:
         return set_screen_brightness(target, call_me)
 
 
+def _send_ctrl_v_hardware() -> None:
+    """Sends clean Ctrl+V paste using kernel-level Windows SendInput with scan codes."""
+    user32 = ctypes.windll.user32
+    VK_V = 0x56
+    scan_ctrl = user32.MapVirtualKeyW(VK_CONTROL, 0)
+    scan_v = user32.MapVirtualKeyW(VK_V, 0)
+    extra = ctypes.c_ulong(0)
+    KEYEVENTF_KEYUP = 0x0002
+
+    seq = [
+        (VK_CONTROL, scan_ctrl, 0),
+        (VK_V, scan_v, 0),
+        (VK_V, scan_v, KEYEVENTF_KEYUP),
+        (VK_CONTROL, scan_ctrl, KEYEVENTF_KEYUP),
+    ]
+    for vk, sc, flags in seq:
+        ii = _Input_I()
+        ii.ki = _KeyBdInput(vk, sc, flags, 0, ctypes.pointer(extra))
+        inp = _Input(ctypes.c_ulong(1), ii)
+        user32.SendInput(1, ctypes.pointer(inp), ctypes.sizeof(inp))
+        time.sleep(0.02)
+
+
+def _paste_via_clipboard(payload: str) -> bool:
+    """Copies Unicode text cleanly to clipboard, pastes via Ctrl+V, and restores prior clipboard text."""
+    prev_clip: Optional[str] = None
+    try:
+        for _ in range(3):
+            try:
+                win32clipboard.OpenClipboard()
+                try:
+                    if win32clipboard.IsClipboardFormatAvailable(win32clipboard.CF_UNICODETEXT):
+                        prev_clip = win32clipboard.GetClipboardData(win32clipboard.CF_UNICODETEXT)
+                finally:
+                    win32clipboard.CloseClipboard()
+                break
+            except Exception:
+                time.sleep(0.04)
+
+        win_text = payload.replace("\r\n", "\n").replace("\n", "\r\n")
+        copied = False
+        for _ in range(4):
+            try:
+                win32clipboard.OpenClipboard()
+                try:
+                    win32clipboard.EmptyClipboard()
+                    win32clipboard.SetClipboardText(win_text, win32clipboard.CF_UNICODETEXT)
+                finally:
+                    win32clipboard.CloseClipboard()
+                copied = True
+                break
+            except Exception:
+                time.sleep(0.05)
+
+        if not copied:
+            return False
+
+        time.sleep(0.06)
+        _send_ctrl_v_hardware()
+        time.sleep(0.20)
+        return True
+    except Exception:
+        return False
+    finally:
+        if prev_clip is not None:
+            try:
+                win32clipboard.OpenClipboard()
+                try:
+                    win32clipboard.EmptyClipboard()
+                    win32clipboard.SetClipboardText(prev_clip, win32clipboard.CF_UNICODETEXT)
+                finally:
+                    win32clipboard.CloseClipboard()
+            except Exception:
+                pass
+
+
 def type_text_into_window(
     text: str,
     app_query: str = "",
     press_enter: bool = False,
-    wait_seconds: float = 3.5,
+    wait_seconds: float = 4.0,
     call_me: str = "Sir",
 ) -> tuple[bool, str]:
     """
-    Focuses target application window (waiting briefly if just launched) and types Unicode text
-    using kernel-level Windows SendInput (works cleanly in WinUI 3 Notepad, browsers, VS Code, etc.).
+    Focuses target application window (waiting for WinUI 3 / editor readiness) and inserts
+    lossless Unicode text via clipboard paste (Ctrl+V), with SendInput fallback.
     """
     import ctypes
 
@@ -2075,34 +2151,36 @@ def type_text_into_window(
         if not hwnd:
             return False, f"{call_me}, could not find an open {clean_app.title()} window to type into."
         force_foreground_window(hwnd)
-        time.sleep(0.35)
+        # WinUI 3 Notepad & browsers need ~0.65s settle time so the text canvas captures focus cleanly
+        time.sleep(0.65 if "notepad" in clean_app.lower() else 0.45)
 
     user32 = ctypes.windll.user32
-    extra = ctypes.c_ulong(0)
-    KEYEVENTF_UNICODE = 0x0004
-    KEYEVENTF_KEYUP = 0x0002
-
     try:
-        for ch in payload:
-            if ch == "\n":
-                _send_hardware_key(0x0D)  # VK_RETURN
-                time.sleep(0.02)
-                continue
-            code_unit = ord(ch)
-            ii_down = _Input_I()
-            ii_down.ki = _KeyBdInput(0, code_unit, KEYEVENTF_UNICODE, 0, ctypes.pointer(extra))
-            inp_down = _Input(ctypes.c_ulong(1), ii_down)
+        pasted = _paste_via_clipboard(payload)
+        if not pasted:
+            extra = ctypes.c_ulong(0)
+            KEYEVENTF_UNICODE = 0x0004
+            KEYEVENTF_KEYUP = 0x0002
+            for ch in payload:
+                if ch == "\n":
+                    _send_hardware_key(0x0D)
+                    time.sleep(0.025)
+                    continue
+                code_unit = ord(ch)
+                ii_down = _Input_I()
+                ii_down.ki = _KeyBdInput(0, code_unit, KEYEVENTF_UNICODE, 0, ctypes.pointer(extra))
+                inp_down = _Input(ctypes.c_ulong(1), ii_down)
 
-            ii_up = _Input_I()
-            ii_up.ki = _KeyBdInput(0, code_unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, ctypes.pointer(extra))
-            inp_up = _Input(ctypes.c_ulong(1), ii_up)
+                ii_up = _Input_I()
+                ii_up.ki = _KeyBdInput(0, code_unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, ctypes.pointer(extra))
+                inp_up = _Input(ctypes.c_ulong(1), ii_up)
 
-            user32.SendInput(1, ctypes.pointer(inp_down), ctypes.sizeof(inp_down))
-            user32.SendInput(1, ctypes.pointer(inp_up), ctypes.sizeof(inp_up))
-            time.sleep(0.008)
+                user32.SendInput(1, ctypes.pointer(inp_down), ctypes.sizeof(inp_down))
+                user32.SendInput(1, ctypes.pointer(inp_up), ctypes.sizeof(inp_up))
+                time.sleep(0.015)
 
         if press_enter:
-            time.sleep(0.05)
+            time.sleep(0.06)
             _send_hardware_key(0x0D)
 
         dest = f" inside {clean_app.title()}" if clean_app else ""

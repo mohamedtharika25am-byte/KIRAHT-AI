@@ -347,6 +347,7 @@ def build_system_prompt(memory: dict) -> str:
         f"    ```TYPE_TEXT:<app_name_or_active>:::<exact text to type>\n"
         f"    ```\n"
         f"    Example: ```TYPE_TEXT:notepad:::hi Sanju hello```\n"
+        f"    IMPORTANT: If {call_me} asks to open an app (e.g. Notepad) and write/type GENERATED content (like an essay, history, summary, story, code, or a requested word count like '200 words'), compose the FULL requested text INSIDE `TYPE_TEXT:<app>:::<full generated content>` (never put the prompt description itself inside TYPE_TEXT, and omit a redundant SYS_CMD:open since TYPE_TEXT opens the app automatically).\n"
         f"  You may emit multiple blocks in sequence for multi-step commands! The backend intercepts them automatically, runs the Windows tools in real time, and replaces the block with execution results.\n\n"
         f"Tone and Rules:\n"
         f"1. {response_style}\n"
@@ -2475,7 +2476,7 @@ async def process_user_message_stream(
     type_matches = list(re.finditer(r"```TYPE_TEXT:([^:\n]+):::\s*(.*?)\s*```", final_text, re.DOTALL))
     for m in type_matches:
         tgt_app = m.group(1).strip().lower()
-        text_payload = m.group(2)
+        text_payload = m.group(2).strip()
         from tools import launch_desktop_app, APP_ALIASES
         from system_tools import type_text_into_window, find_window_by_app_query
         if tgt_app in ("active", "current", "none", "window", ""):
@@ -2484,7 +2485,8 @@ async def process_user_message_stream(
             norm_app = APP_ALIASES.get(tgt_app, tgt_app)
             if not await asyncio.to_thread(find_window_by_app_query, norm_app):
                 await asyncio.to_thread(launch_desktop_app, norm_app, call_me)
-        t_ok, t_res = await asyncio.to_thread(type_text_into_window, text_payload, norm_app, False, 3.5, call_me)
+                await asyncio.sleep(0.75)
+        t_ok, t_res = await asyncio.to_thread(type_text_into_window, text_payload, norm_app, False, 4.0, call_me)
         replacement = f"> **[Typed Input]** {t_res}"
         final_text = final_text.replace(m.group(0), replacement)
         yield {"type": "activity", "actor": "Tool", "action": "Typed Text", "detail": f"{tgt_app}: {text_payload[:50]}"}

@@ -2034,6 +2034,30 @@ def resolve_and_open_contextual_file(user_text: str, call_me: str = "Sir") -> st
     )
 
 
+def is_generative_type_request(raw_payload: str) -> bool:
+    """
+    Returns True when a 'type/write ...' request asks KIRAHT to compose original content
+    (e.g. 'about Napoleon history for 200 words', 'an essay on AI') instead of literal verbatim text.
+    """
+    txt = (raw_payload or "").strip()
+    if not txt:
+        return False
+    is_quoted = (txt.startswith('"') and txt.endswith('"')) or (txt.startswith("'") and txt.endswith("'"))
+    unquoted = txt.strip('"').strip("'").strip()
+    if is_quoted and not re.search(r"\b\d+\s*(?:words?|lines?|paragraphs?)\b", unquoted, re.IGNORECASE):
+        return False
+
+    if re.match(r"^(?:about|regarding|explaining|describing|summarizing)\b", unquoted, re.IGNORECASE):
+        return True
+    if re.search(
+        r"\b(?:\d+\s*(?:words?|lines?|paragraphs?|points?|sentences?)|essay|history|paragraph|story|letter|email|speech|poem|article|report|summary|biography|code|script|program|notes?)\b",
+        unquoted,
+        re.IGNORECASE,
+    ):
+        return True
+    return False
+
+
 def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, str]:
     """
     Matches user intent against desktop apps, file operations, audio, screen capture,
@@ -2765,15 +2789,20 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
         )
         is_known_web = primary_low in WEB_SITES
         if is_known_desktop or is_known_web:
-            if is_known_web and not is_known_desktop:
-                msg = open_web(primary_low, call_me=call_me)
-            else:
-                launched, msg = launch_desktop_app(primary_low, call_me=call_me)
             type_sec = re.search(
                 r"^(?:type|write|enter|input|fill)(?:\s+(?:this|text|the\s+message))?[\s:]+(.+)$",
                 secondary_raw,
                 re.IGNORECASE | re.DOTALL,
             )
+            # If the user asks to generate content (e.g. "about napoleon history... 200 words"),
+            # defer to the AI engine so it writes the full text inside TYPE_TEXT instead of typing the prompt verbatim.
+            if type_sec and is_generative_type_request(type_sec.group(1)):
+                return False, ""
+
+            if is_known_web and not is_known_desktop:
+                msg = open_web(primary_low, call_me=call_me)
+            else:
+                launched, msg = launch_desktop_app(primary_low, call_me=call_me)
             if type_sec:
                 from system_tools import type_text_into_window
                 typed_text = type_sec.group(1).strip().strip('"').strip("'")
@@ -2796,8 +2825,11 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
         re.IGNORECASE,
     )
     if type_in_app:
+        raw_payload = type_in_app.group(1).strip()
+        if is_generative_type_request(raw_payload):
+            return False, ""
         from system_tools import type_text_into_window, find_window_by_app_query
-        payload = type_in_app.group(1).strip().strip('"').strip("'")
+        payload = raw_payload.strip('"').strip("'")
         tgt_app = type_in_app.group(2).strip().lower()
         app_arg = "" if "window" in tgt_app else APP_ALIASES.get(tgt_app, tgt_app)
         if app_arg and not find_window_by_app_query(app_arg):
@@ -2811,11 +2843,13 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
         re.IGNORECASE,
     )
     if type_direct and len(user_text.strip()) < 220:
-        from system_tools import type_text_into_window
-        payload = type_direct.group(1).strip().strip('"').strip("'")
-        if payload and not re.search(r"\b(?:code|script|program|essay|story|letter|email|file|note)\b", payload, re.IGNORECASE):
-            _, t_msg = type_text_into_window(payload, app_query="", call_me=call_me)
-            return True, t_msg
+        raw_payload = type_direct.group(1).strip()
+        if not is_generative_type_request(raw_payload):
+            from system_tools import type_text_into_window
+            payload = raw_payload.strip('"').strip("'")
+            if payload:
+                _, t_msg = type_text_into_window(payload, app_query="", call_me=call_me)
+                return True, t_msg
     # 22.2 Browser-Specific Open Commands (Chrome, Brave, Edge, Web)
     # e.g. "opwn in chrome", "open in chrome", "then open it in brave", "open that in brave", "open in web"
     browser_only_match = re.search(

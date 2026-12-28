@@ -74,6 +74,29 @@ class TestToolsAndNotes(unittest.TestCase):
         self.assertEqual(typed, [("hi Sanju hello", "notepad")])
         self.assertIn("hi Sanju hello", msg)
 
+        # Generative topic/essay/word-count prompts must defer to LLM instead of typing the prompt verbatim
+        self.assertTrue(tools.is_generative_type_request("about nepolian history and 6 contry victory for about 200 words"))
+        self.assertFalse(tools.is_generative_type_request("hi Sanju hello"))
+        launches.clear()
+        typed.clear()
+        with patch("tools.launch_desktop_app", side_effect=lambda app, call_me="Sir", **kw: (launches.append(app), (True, ""))[1]), \
+             patch("system_tools.type_text_into_window", side_effect=lambda *a, **kw: (typed.append(a), (True, ""))[1]):
+            ok_gen, _ = tools.execute_system_command("open notepad and type about nepolian history and 6 contry victory for about 200 words")
+        self.assertFalse(ok_gen)
+        self.assertEqual(launches, [])
+        self.assertEqual(typed, [])
+
+    def test_type_text_uses_lossless_paste(self):
+        pasted = []
+        with patch("system_tools.find_window_by_app_query", return_value=12345), \
+             patch("system_tools.force_foreground_window", return_value=True), \
+             patch("system_tools.time.sleep", return_value=None), \
+             patch("system_tools._paste_via_clipboard", side_effect=lambda p: (pasted.append(p), True)[1]):
+            ok, msg = system_tools.type_text_into_window("Napoleon Bonaparte led France...", app_query="notepad")
+        self.assertTrue(ok)
+        self.assertEqual(pasted, ["Napoleon Bonaparte led France..."])
+        self.assertIn("Notepad", msg)
+
     def test_brave_default_url_open(self):
         urls = []
         with patch("os.startfile", side_effect=lambda u: urls.append(u)), \
