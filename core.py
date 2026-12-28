@@ -2447,11 +2447,18 @@ async def process_user_message_stream(
         final_text = final_text.replace(m.group(0), replacement)
         yield {"type": "activity", "actor": "Tool", "action": f"WhatsApp {action_verb}", "detail": f"{action_verb} to {wa_target}: {wa_msg[:50]}"}
 
+    # Post-generation Type Text Interception prep (avoid launching redundant blank Notepad!)
+    type_matches = list(re.finditer(r"```TYPE_TEXT:([^:\n]+):::\s*(.*?)\s*```", final_text, re.DOTALL))
+    has_notepad_type = any("notepad" in m.group(1).strip().lower() for m in type_matches)
+
     # Post-generation System Tool Interception (SYS_CMD blocks from Gemini/Ollama)
     sys_cmd_matches = list(re.finditer(r"```SYS_CMD:\s*(.*?)\s*```", final_text, re.DOTALL))
     for m in sys_cmd_matches:
         cmd_str = m.group(1).strip()
         if not cmd_str:
+            final_text = final_text.replace(m.group(0), "")
+            continue
+        if has_notepad_type and re.match(r"^(?:open|launch|start)\s+note\s*pad\b", cmd_str, re.IGNORECASE):
             final_text = final_text.replace(m.group(0), "")
             continue
         from tools import execute_system_command
@@ -2473,17 +2480,17 @@ async def process_user_message_stream(
         yield {"type": "activity", "actor": "Tool", "action": "AI System Action", "detail": cmd_str[:80]}
 
     # Post-generation Type Text Interception (TYPE_TEXT:<app>:::<text>)
-    type_matches = list(re.finditer(r"```TYPE_TEXT:([^:\n]+):::\s*(.*?)\s*```", final_text, re.DOTALL))
     for m in type_matches:
         tgt_app = m.group(1).strip().lower()
         text_payload = m.group(2).strip()
         from tools import launch_desktop_app, APP_ALIASES
         from system_tools import type_text_into_window, find_window_by_app_query
+        is_long_notepad = ("notepad" in tgt_app) and ((len(text_payload) > 40) or ("\n" in text_payload))
         if tgt_app in ("active", "current", "none", "window", ""):
             norm_app = ""
         else:
             norm_app = APP_ALIASES.get(tgt_app, tgt_app)
-            if not await asyncio.to_thread(find_window_by_app_query, norm_app):
+            if not is_long_notepad and not await asyncio.to_thread(find_window_by_app_query, norm_app):
                 await asyncio.to_thread(launch_desktop_app, norm_app, call_me)
                 await asyncio.sleep(0.75)
         t_ok, t_res = await asyncio.to_thread(type_text_into_window, text_payload, norm_app, False, 4.0, call_me)

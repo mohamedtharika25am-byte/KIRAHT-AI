@@ -97,6 +97,24 @@ class TestToolsAndNotes(unittest.TestCase):
         self.assertEqual(pasted, ["Napoleon Bonaparte led France..."])
         self.assertIn("Notepad", msg)
 
+        # Long/multi-line essays for Notepad bypass keystroke typing & open exact UTF-8 file directly
+        essay = "Napoleon Bonaparte rose to power during the French Revolution.\nHe defeated Austria, Prussia, Russia, Spain, Italy, and Egypt."
+        opened = []
+        with patch("system_tools._open_text_in_notepad_file", side_effect=lambda p, call_me="Sir": (opened.append(p), (True, f"{call_me}, opened exact content in Notepad."))[1]):
+            ok_e, msg_e = system_tools.type_text_into_window(essay, app_query="notepad")
+        self.assertTrue(ok_e)
+        self.assertEqual(opened, [essay])
+        self.assertIn("exact content", msg_e)
+
+        # Long text into a non-Notepad app must NEVER fall back to raw keystrokes if clipboard fails
+        with patch("system_tools.find_window_by_app_query", return_value=12345), \
+             patch("system_tools.force_foreground_window", return_value=True), \
+             patch("system_tools.time.sleep", return_value=None), \
+             patch("system_tools._paste_via_clipboard", return_value=False):
+            ok_blk, msg_blk = system_tools.type_text_into_window(essay, app_query="chrome")
+        self.assertFalse(ok_blk)
+        self.assertIn("refused raw keystroke", msg_blk)
+
     def test_brave_default_url_open(self):
         urls = []
         with patch("os.startfile", side_effect=lambda u: urls.append(u)), \

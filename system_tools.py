@@ -2122,6 +2122,24 @@ def _paste_via_clipboard(payload: str) -> bool:
                 pass
 
 
+def _open_text_in_notepad_file(payload: str, call_me: str = "Sir") -> tuple[bool, str]:
+    """
+    Writes exact UTF-8 text to a file under ~/Documents/KIRAHT Notes and opens it directly
+    in Windows Notepad — 100% immune to WinUI 3 dropped keys, repeats, or clipboard locks.
+    """
+    try:
+        notes_dir = os.path.join(os.path.expanduser("~"), "Documents", "KIRAHT Notes")
+        os.makedirs(notes_dir, exist_ok=True)
+        fname = f"kiraht_note_{int(time.time())}.txt"
+        fpath = os.path.join(notes_dir, fname)
+        with open(fpath, "w", encoding="utf-8", newline="\r\n") as f:
+            f.write(payload.replace("\r\n", "\n"))
+        subprocess.Popen(["notepad.exe", fpath])
+        return True, f"{call_me}, opened exact content in Notepad ({fpath})."
+    except Exception as err:
+        return False, f"{call_me}, failed to open text in Notepad: {err}"
+
+
 def type_text_into_window(
     text: str,
     app_query: str = "",
@@ -2130,8 +2148,11 @@ def type_text_into_window(
     call_me: str = "Sir",
 ) -> tuple[bool, str]:
     """
-    Focuses target application window (waiting for WinUI 3 / editor readiness) and inserts
-    lossless Unicode text via clipboard paste (Ctrl+V), with SendInput fallback.
+    Inserts lossless Unicode text:
+    - For multi-word/multi-line content targeting Notepad, writes exact UTF-8 text to a file
+      and opens it directly in notepad.exe (zero garbled keys or clipboard races).
+    - Otherwise focuses the target window and pastes via clipboard (Ctrl+V).
+    - Never dumps long essays via raw per-character SendInput (which drops/repeats in WinUI 3).
     """
     import ctypes
 
@@ -2140,6 +2161,11 @@ def type_text_into_window(
         return False, f"{call_me}, no text was provided to type."
 
     clean_app = (app_query or "").strip()
+    is_long_or_multiline = (len(payload) > 40) or ("\n" in payload)
+
+    if clean_app and "notepad" in clean_app.lower() and is_long_or_multiline:
+        return _open_text_in_notepad_file(payload, call_me=call_me)
+
     if clean_app:
         hwnd = None
         deadline = time.time() + max(0.3, wait_seconds)
@@ -2158,6 +2184,10 @@ def type_text_into_window(
     try:
         pasted = _paste_via_clipboard(payload)
         if not pasted:
+            if is_long_or_multiline:
+                if clean_app and "notepad" in clean_app.lower():
+                    return _open_text_in_notepad_file(payload, call_me=call_me)
+                return False, f"{call_me}, clipboard paste was blocked; refused raw keystroke typing to prevent garbled text."
             extra = ctypes.c_ulong(0)
             KEYEVENTF_UNICODE = 0x0004
             KEYEVENTF_KEYUP = 0x0002
