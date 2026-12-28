@@ -330,6 +330,10 @@ def build_system_prompt(memory: dict) -> str:
         f"  ```WHATSAPP:dharma:::https://pin.it/DLsW6wVCQ\n"
         f"  ```\n"
         f"  The backend server automatically looks up contacts, launches WhatsApp Desktop, and delivers the message.\n\n"
+        f"INTENT-FIRST REASONING:\n"
+        f"- Before replying, first identify {call_me}'s true intent: (1) Direct Answer, (2) Tool/Action, or (3) Generated Content + Tool (e.g., write an essay and open it in Notepad).\n"
+        f"- Treat spaced/variant app names as identical ('notepad' == 'note pad', 'youtube' == 'you tube', 'whatsapp' == 'whats app', 'vscode' == 'vs code').\n"
+        f"- If a requested desktop app isn't installed locally, open its website or search for it in the browser automatically.\n\n"
         f"SYSTEM & DESKTOP AUTOMATION TOOLS DIRECTIVE (FULL ACCESS EVEN IN NEW CHATS):\n"
         f"- You HAVE DIRECT FULL SYSTEM ACCESS on {call_me}'s Windows 11 laptop via KIRAHT's System Tools & Automation Engine.\n"
         f"- Available real actions you can trigger immediately:\n"
@@ -2483,16 +2487,16 @@ async def process_user_message_stream(
     for m in type_matches:
         tgt_app = m.group(1).strip().lower()
         text_payload = m.group(2).strip()
-        from tools import launch_desktop_app, APP_ALIASES
+        from tools import launch_desktop_app, normalize_app_name
         from system_tools import type_text_into_window, find_window_by_app_query
-        is_long_notepad = ("notepad" in tgt_app) and ((len(text_payload) > 40) or ("\n" in text_payload))
         if tgt_app in ("active", "current", "none", "window", ""):
             norm_app = ""
         else:
-            norm_app = APP_ALIASES.get(tgt_app, tgt_app)
-            if not is_long_notepad and not await asyncio.to_thread(find_window_by_app_query, norm_app):
-                await asyncio.to_thread(launch_desktop_app, norm_app, call_me)
-                await asyncio.sleep(0.75)
+            norm_app = normalize_app_name(tgt_app)
+        is_long_notepad = ("notepad" in norm_app.replace(" ", "")) and ((len(text_payload) > 40) or ("\n" in text_payload))
+        if norm_app and not is_long_notepad and not await asyncio.to_thread(find_window_by_app_query, norm_app):
+            await asyncio.to_thread(launch_desktop_app, norm_app, call_me)
+            await asyncio.sleep(0.75)
         t_ok, t_res = await asyncio.to_thread(type_text_into_window, text_payload, norm_app, False, 4.0, call_me)
         replacement = f"> **[Typed Input]** {t_res}"
         final_text = final_text.replace(m.group(0), replacement)

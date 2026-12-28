@@ -132,6 +132,23 @@ class TestToolsAndNotes(unittest.TestCase):
         self.assertEqual(urls, ["https://www.youtube.com"])
         self.assertIn("Youtube", msg)
 
+    def test_normalize_app_name_and_web_fallback(self):
+        self.assertEqual(tools.normalize_app_name("note pad"), "notepad")
+        self.assertEqual(tools.normalize_app_name("Note-Pad"), "notepad")
+        self.assertEqual(tools.normalize_app_name("you tube"), "youtube")
+        self.assertEqual(tools.normalize_app_name("whats app"), "whatsapp")
+        self.assertEqual(tools.normalize_app_name("vs code"), "visual studio code")
+
+        opened_urls = []
+        with patch("tools.find_installed_app", return_value=None), \
+             patch("tools.switch_to_app_window", return_value=(False, "")), \
+             patch("tools._open_url_visible", side_effect=lambda u, *a, **kw: opened_urls.append(u)):
+            ok, msg = tools.launch_desktop_app("mycustomunknownapp")
+        self.assertTrue(ok)
+        self.assertEqual(len(opened_urls), 1)
+        self.assertIn("google.com/search?q=mycustomunknownapp", opened_urls[0])
+        self.assertIn("web search", msg.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -689,6 +689,29 @@ def find_installed_app(app_query: str) -> dict | None:
     return None
 
 
+def normalize_app_name(raw: str) -> str:
+    """
+    Normalizes spaced/hyphenated/typo app names to a single canonical key.
+    Examples: 'note pad' / 'note-pad' -> 'notepad', 'you tube' -> 'youtube', 'whats app' -> 'whatsapp'.
+    """
+    clean = (raw or "").lower().strip()
+    if not clean:
+        return ""
+    if clean in APP_ALIASES:
+        return APP_ALIASES[clean]
+    compact = re.sub(r"[\s_\-\.]+", "", clean)
+    for k, v in APP_ALIASES.items():
+        if re.sub(r"[\s_\-\.]+", "", k) == compact:
+            return v
+    for k in APP_COMMANDS:
+        if re.sub(r"[\s_\-\.]+", "", k) == compact:
+            return k
+    for k in WEB_SITES:
+        if re.sub(r"[\s_\-\.]+", "", k) == compact:
+            return k
+    return clean
+
+
 def launch_desktop_app(app_name: str, call_me: str = "Sir", force_new: bool = False) -> tuple[bool, str]:
     """
     Launches a native installed application directly on Windows.
@@ -794,7 +817,7 @@ def launch_desktop_app(app_name: str, call_me: str = "Sir", force_new: bool = Fa
             except Exception:
                 pass
 
-    clean_name = APP_ALIASES.get(clean_name, clean_name)
+    clean_name = normalize_app_name(clean_name)
     app_info = find_installed_app(clean_name)
 
     if app_info:
@@ -837,8 +860,14 @@ def launch_desktop_app(app_name: str, call_me: str = "Sir", force_new: bool = Fa
         set_last_app(clean_name)
         return True, open_web(clean_name, call_me=call_me)
 
+    # Smart Auto-Web Fallback: if desktop app isn't installed locally, search/open it on the web
     set_last_app(clean_name)
-    return False, f"{call_me}, no installed desktop app found for '{app_name}'. Say 'open in chrome' or 'open in brave' to launch it in your browser."
+    try:
+        search_url = f"https://www.google.com/search?q={urllib.parse.quote_plus(app_name.strip())}"
+        _open_url_visible(search_url)
+        return True, f"{call_me}, '{app_name}' is not installed locally — opened a web search for it in your browser."
+    except Exception:
+        return False, f"{call_me}, no installed desktop app found for '{app_name}'."
 
 
 # ============================================================
@@ -2781,14 +2810,14 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
         primary_app = raw_compound.group(1).strip()
         secondary_raw = raw_compound.group(2).strip()
         primary_low = primary_app.lower()
-        clean_cand = APP_ALIASES.get(primary_low, primary_low)
+        clean_cand = normalize_app_name(primary_low)
         app_info = find_installed_app(clean_cand)
         is_known_desktop = bool(
             app_info
             or clean_cand in APP_COMMANDS
-            or primary_low in ("whatsapp", "chrome", "notepad", "spotify", "vscode", "vs code", "calculator", "word", "excel", "edge", "brave")
+            or clean_cand in ("whatsapp", "chrome", "notepad", "spotify", "vscode", "vs code", "calculator", "word", "excel", "edge", "brave")
         )
-        is_known_web = primary_low in WEB_SITES
+        is_known_web = clean_cand in WEB_SITES or primary_low in WEB_SITES
         if is_known_desktop or is_known_web:
             type_sec = re.search(
                 r"^(?:type|write|enter|input|fill|compose|draft)(?:\s+(?:this|text|the\s+message))?[\s:]+(.+)$",
