@@ -2770,9 +2770,10 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
                     return True, open_folder(target_item, call_me=call_me)
                 return True, open_system_item(resolved, call_me=call_me)
 
-    # 22.1 Compound Open Command: "open <app> and <action>" (e.g. "open Notepad and type hi Sanju hello")
+    # 22.1 Compound Open Command: "open <app> [and] <action>"
+    # Handles both "open Notepad and type hi Sanju" and "open notepad write an essay..."
     raw_compound = re.search(
-        r"^(?:please\s+)?(?:(?:hey|hi|hello)\s+(?:kiraht|kirath|kira)(?:\s+ai)?[\s,]+)?(?:please\s+)?(?:open|launch|start|run)\s+([a-zA-Z0-9_\-\s]+?)\s+(?:and|then|&)\s+(.+)$",
+        r"^(?:please\s+)?(?:(?:hey|hi|hello)\s+(?:kiraht|kirath|kira)(?:\s+ai)?[\s,]+)?(?:please\s+)?(?:open|launch|start|run)\s+([a-zA-Z0-9_\-\s]+?)(?:\s+(?:and|then|&)\s+|[\s,]+(?=(?:type|write|enter|input|fill|compose|draft)\b))(.+)$",
         user_text.strip(),
         re.IGNORECASE,
     )
@@ -2790,7 +2791,7 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
         is_known_web = primary_low in WEB_SITES
         if is_known_desktop or is_known_web:
             type_sec = re.search(
-                r"^(?:type|write|enter|input|fill)(?:\s+(?:this|text|the\s+message))?[\s:]+(.+)$",
+                r"^(?:type|write|enter|input|fill|compose|draft)(?:\s+(?:this|text|the\s+message))?[\s:]+(.+)$",
                 secondary_raw,
                 re.IGNORECASE | re.DOTALL,
             )
@@ -2893,6 +2894,13 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
         app_to_open = re.sub(r"[\\/]+$", "", app_to_open).strip()
         # Clean duplicate trigger words (e.g. "open open canva" -> "canva")
         app_to_open = re.sub(r"^(?:open|launch|start|run|reopen|restart)\s+", "", app_to_open, flags=re.IGNORECASE).strip()
+        # Never treat a multi-word generative instruction as an installed app name
+        if len(app_to_open.split()) > 3 and re.search(
+            r"\b(?:write|type|compose|draft|essay|summary|story|letter|email|words?|lines?|about)\b",
+            app_to_open,
+            re.IGNORECASE,
+        ):
+            return False, ""
         if not app_to_open or app_to_open in pronoun_tokens:
             last = get_last_app()
             if last:

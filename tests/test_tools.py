@@ -86,6 +86,14 @@ class TestToolsAndNotes(unittest.TestCase):
         self.assertEqual(launches, [])
         self.assertEqual(typed, [])
 
+        # Missing 'and' ("open notepad write an essay...") must also defer to LLM, never search for an app by sentence name
+        with patch("tools.launch_desktop_app", side_effect=lambda app, call_me="Sir", **kw: (launches.append(app), (True, ""))[1]), \
+             patch("system_tools.type_text_into_window", side_effect=lambda *a, **kw: (typed.append(a), (True, ""))[1]):
+            ok_no_and, _ = tools.execute_system_command("open notepad write an essay for about 100 words about artificial intelligence")
+        self.assertFalse(ok_no_and)
+        self.assertEqual(launches, [])
+        self.assertEqual(typed, [])
+
     def test_type_text_uses_lossless_paste(self):
         pasted = []
         with patch("system_tools.find_window_by_app_query", return_value=12345), \
