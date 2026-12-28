@@ -121,9 +121,9 @@ class TestPhase1Features(unittest.TestCase):
         with patch.object(floating_orb.DynamicIslandApp, "_start_ipc_server", return_value=None), \
              patch.object(floating_orb.DynamicIslandApp, "_start_hotkey_listener", return_value=None):
             island = floating_orb.DynamicIslandApp(start_expanded=False)
-            self.assertEqual(island.IDLE_WIDTH, 136)
+            self.assertEqual(island.IDLE_WIDTH, 152)
             self.assertEqual(island.IDLE_HEIGHT, 40)
-            self.assertEqual(island.BAR_WIDTH, 500)
+            self.assertEqual(island.BAR_WIDTH, 520)
             self.assertIsNone(island.idle_sub_id)
             self.assertFalse(hasattr(island, "screen_btn"))
             self.assertTrue(island.request_toggle())

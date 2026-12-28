@@ -2886,7 +2886,7 @@
             kirahtSpeechStatus.className = 'speech-live-tag tag-speaking';
           }
           startSynthKeepAlive();
-          ensureRecognitionForBargeIn();
+          if (!isMicMutedByUser) ensureRecognitionForBargeIn();
         };
 
         utterance.onend = function () {
@@ -2905,10 +2905,10 @@
           }
 
           // Hands-free conversational loop (wait 1.1s for speaker echo decay before arming mic):
-          if (isVoiceModeEnabled && !isGenerating) {
+          if (isVoiceModeEnabled && !isGenerating && !isMicMutedByUser) {
             setVoicePipelineState('listening', 'CONTINUOUS LISTENING ARMED');
             setTimeout(function () {
-              if (!isListening && !isAssistantSpeakingNow && isVoiceModeEnabled) {
+              if (!isListening && !isAssistantSpeakingNow && isVoiceModeEnabled && !isMicMutedByUser) {
                 startMicListening();
               }
             }, 1100);
@@ -3471,6 +3471,8 @@
     }
   }
 
+  let isMicMutedByUser = false;
+
   // Web Speech Recognition Engine (Cloud Fallback)
   function initSpeechRecognition() {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -3498,6 +3500,7 @@
     };
 
     rec.onresult = function (event) {
+      if (!isListening || isMicMutedByUser) return;
       let interim = '';
       let final = '';
       for (let i = event.resultIndex; i < event.results.length; ++i) {
@@ -3625,7 +3628,7 @@
     };
 
     rec.onend = function () {
-      if (isListening && isVoiceModeEnabled && activeSpeechEngine === 'web_speech') {
+      if (isListening && !isMicMutedByUser && isVoiceModeEnabled && activeSpeechEngine === 'web_speech') {
         try {
           rec.start();
         } catch (e) {
@@ -3641,6 +3644,7 @@
   }
 
   function ensureRecognitionForBargeIn() {
+    if (isMicMutedByUser) return;
     if (activeSpeechEngine === 'web_speech') {
       if (!recognition) recognition = initSpeechRecognition();
       if (recognition && !isListening) {
@@ -3678,7 +3682,9 @@
   function stopWebSpeechListening() {
     isListening = false;
     if (recognition) {
-      try { recognition.stop(); } catch (e) {}
+      try { recognition.abort(); } catch (e) {
+        try { recognition.stop(); } catch (e2) {}
+      }
     }
     if (btnMic) btnMic.classList.remove('listening');
     if (btnCentralMic) {
@@ -3715,13 +3721,15 @@
 
   function toggleMicListening() {
     if (isListening || isOfflineRecording) {
+      isMicMutedByUser = true;
       if (activeSpeechEngine === 'offline') {
         stopOfflineMicRecording(true);
       } else {
         stopWebSpeechListening();
       }
-      logActivity('User', 'Voice Paused', 'Microphone deactivated');
+      logActivity('User', 'Voice Paused', 'Microphone muted/deactivated');
     } else {
+      isMicMutedByUser = false;
       startMicListening();
     }
   }
