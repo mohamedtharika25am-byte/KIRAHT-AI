@@ -265,6 +265,10 @@ class DynamicIslandApp:
 
     IDLE_WIDTH = 152
     IDLE_HEIGHT = 40
+    PEEK_WIDTH = 344
+    PEEK_HEIGHT = 50
+    CONTEXT_WIDTH = 428
+    CONTEXT_HEIGHT = 176
     BAR_WIDTH = 520
     BAR_HEIGHT = 58
     REPLY_HEIGHT = 204
@@ -282,6 +286,11 @@ class DynamicIslandApp:
 
         self.is_expanded = False
         self.has_reply = False
+        self.island_mode = "idle"  # idle | peek | context | bar
+        self.active_event: Optional[Dict[str, Any]] = None
+        self._peek_dismiss_after_id: Optional[str] = None
+        self._seen_toast_ids: set = set()
+        self._seen_reminder_keys: set = set()
         self.is_busy = False
         self.is_recording = False
         self.state_mode = "idle"
@@ -300,6 +309,8 @@ class DynamicIslandApp:
         self.custom_y: int = 8
 
         self._build_idle_pill()
+        self._build_notification_peek()
+        self._build_notification_context()
         self._build_command_bar()
         self._build_context_menu()
 
@@ -308,6 +319,7 @@ class DynamicIslandApp:
         self.root.bind("<Control-K>", self._on_ctrl_k)
         self._start_ipc_server()
         self._start_hotkey_listener()
+        self._start_island_monitor()
         self._animate_loop()
 
         if start_expanded:
@@ -388,6 +400,104 @@ class DynamicIslandApp:
         self.idle_canvas.bind("<ButtonRelease-1>", self._on_release)
         self.idle_canvas.bind("<Double-Button-1>", lambda _e: self._open_full_hud())
         self.idle_canvas.bind("<Button-3>", self._on_right_click)
+
+    def _build_notification_peek(self) -> None:
+        self.peek_canvas = tk.Canvas(
+            self.root,
+            width=self.PEEK_WIDTH,
+            height=self.PEEK_HEIGHT,
+            bg=BG_DARK,
+            highlightthickness=0,
+            bd=0,
+            cursor="hand2",
+        )
+        self.peek_bg_photo = self._render_pill_bg(
+            self.PEEK_WIDTH, self.PEEK_HEIGHT, "#22d3ee", radius=self.PEEK_HEIGHT
+        )
+        self.peek_bg_id = self.peek_canvas.create_image(0, 0, image=self.peek_bg_photo, anchor="nw")
+        self.peek_icon_id = self.peek_canvas.create_text(
+            24, 25, text="💬", fill="#ffffff", font=("Segoe UI", -16)
+        )
+        self.peek_title_id = self.peek_canvas.create_text(
+            44, 17, text="", fill="#f8fafc", anchor="w", font=("Segoe UI", -12, "bold")
+        )
+        self.peek_msg_id = self.peek_canvas.create_text(
+            44, 33, text="", fill="#94a3b8", anchor="w", font=("Segoe UI", -11)
+        )
+        self.peek_canvas.bind("<Button-1>", lambda _e: self._expand_active_event_context())
+        self.peek_canvas.bind("<Button-3>", self._on_right_click)
+
+    def _build_notification_context(self) -> None:
+        self.ctx_canvas = tk.Canvas(
+            self.root,
+            width=self.CONTEXT_WIDTH,
+            height=self.CONTEXT_HEIGHT,
+            bg=BG_DARK,
+            highlightthickness=0,
+            bd=0,
+        )
+        self.ctx_bg_photo = self._render_pill_bg(
+            self.CONTEXT_WIDTH, self.CONTEXT_HEIGHT, "#22d3ee", radius=28
+        )
+        self.ctx_bg_id = self.ctx_canvas.create_image(0, 0, image=self.ctx_bg_photo, anchor="nw")
+        self.ctx_inner = tk.Frame(self.ctx_canvas, bg="#090e1a", bd=0)
+        self.ctx_canvas.create_window(
+            18, 12, window=self.ctx_inner, anchor="nw",
+            width=self.CONTEXT_WIDTH - 36, height=self.CONTEXT_HEIGHT - 24
+        )
+
+        hdr = tk.Frame(self.ctx_inner, bg="#090e1a")
+        hdr.pack(fill="x")
+        self.ctx_header_lbl = tk.Label(
+            hdr, text="💬 WhatsApp • Sender", bg="#090e1a", fg="#22d3ee",
+            font=("Segoe UI", 10, "bold"), anchor="w"
+        )
+        self.ctx_header_lbl.pack(side="left", fill="x", expand=True)
+        tk.Button(
+            hdr, text="✕", bg="#131c2e", fg="#94a3b8",
+            activebackground="#4c0f24", activeforeground="#fb7185",
+            relief="flat", bd=0, font=("Segoe UI", 9, "bold"),
+            width=3, pady=2, cursor="hand2", command=self.dismiss_island_event
+        ).pack(side="right")
+
+        msg_wrap = tk.Frame(self.ctx_inner, bg="#1e293b", padx=1, pady=1)
+        msg_wrap.pack(fill="both", expand=True, pady=(8, 8))
+        self.ctx_msg_text = tk.Text(
+            msg_wrap, bg=BG_REPLY, fg=TEXT_PRIMARY, wrap="word",
+            relief="flat", bd=6, font=("Segoe UI", 9), height=4
+        )
+        self.ctx_msg_text.pack(fill="both", expand=True)
+
+        self.ctx_reply_row = tk.Frame(self.ctx_inner, bg="#090e1a")
+        self.ctx_reply_var = tk.StringVar()
+        reply_wrap = tk.Frame(self.ctx_reply_row, bg="#1e293b", padx=1, pady=1)
+        reply_wrap.pack(side="left", fill="x", expand=True)
+        self.ctx_reply_entry = tk.Entry(
+            reply_wrap, textvariable=self.ctx_reply_var,
+            bg=BG_CARD, fg="#f8fafc", insertbackground=BORDER_CYAN,
+            relief="flat", bd=4, font=("Segoe UI", 9)
+        )
+        self.ctx_reply_entry.pack(fill="x", expand=True)
+        self.ctx_reply_entry.bind("<Return>", lambda _e: self._send_island_reply_async())
+        self.ctx_reply_entry.bind("<Escape>", lambda _e: self.dismiss_island_event())
+        tk.Button(
+            self.ctx_reply_row, text="Send ➔", bg="#06b6d4", fg="#041016",
+            activebackground="#67e8f9", relief="flat", bd=0,
+            font=("Segoe UI", 9, "bold"), padx=10, pady=4, cursor="hand2",
+            command=self._send_island_reply_async
+        ).pack(side="left", padx=(6, 0))
+
+        self.ctx_actions_row = tk.Frame(self.ctx_inner, bg="#090e1a")
+        tk.Button(
+            self.ctx_actions_row, text="🌐 Open Web HUD", bg="#131e33", fg="#38bdf8",
+            relief="flat", bd=0, font=("Segoe UI", 9, "bold"),
+            padx=10, pady=4, cursor="hand2", command=self._open_full_hud
+        ).pack(side="left", padx=(0, 6))
+        tk.Button(
+            self.ctx_actions_row, text="Dismiss", bg="#131c2e", fg="#94a3b8",
+            relief="flat", bd=0, font=("Segoe UI", 9, "bold"),
+            padx=10, pady=4, cursor="hand2", command=self.dismiss_island_event
+        ).pack(side="right")
 
     def _build_command_bar(self) -> None:
         self.drawer_outer = tk.Canvas(
@@ -495,6 +605,8 @@ class DynamicIslandApp:
         self.menu.add_command(label="⚡ Command Bar (Alt+Space)", command=lambda: self.set_expanded(not self.is_expanded))
         self.menu.add_command(label="🎯 Circle / Screen Search (Ctrl+Shift+C)", command=self._launch_circle_search)
         self.menu.add_command(label="🎙️ Voice Command (Alt+V)", command=self._start_voice_from_menu)
+        self.menu.add_command(label="📊 Live RAM / CPU Peek", command=self._peek_system_health)
+        self.menu.add_command(label="🔔 Test Notification Peek", command=self._peek_demo_notification)
         self.menu.add_command(label="🌐 Open Full Web HUD", command=self._open_full_hud)
         self.menu.add_separator()
         self.menu.add_command(label="🔄 Reset Top-Center Position", command=self._reset_center_pos)
@@ -602,11 +714,233 @@ class DynamicIslandApp:
         self.set_expanded(not self.is_expanded)
         return True
 
+    def _cancel_peek_timer(self) -> None:
+        if self._peek_dismiss_after_id:
+            try:
+                self.root.after_cancel(self._peek_dismiss_after_id)
+            except Exception:
+                pass
+            self._peek_dismiss_after_id = None
+
+    def _hide_all_island_views(self) -> None:
+        self.idle_frame.pack_forget()
+        self.peek_canvas.pack_forget()
+        self.ctx_canvas.pack_forget()
+        self.drawer_outer.pack_forget()
+
+    def show_island_event(self, event: Dict[str, Any], auto_expand_context: bool = False) -> None:
+        """Displays a phone-style Dynamic Island notification/alert/reminder peek."""
+        if self.is_expanded:
+            # Never steal focus while user is actively typing/recording in command bar
+            return
+        self._cancel_peek_timer()
+        self.active_event = dict(event)
+        icon = str(event.get("icon") or "🔔")
+        sender = str(event.get("sender") or event.get("app") or "Alert")
+        msg = str(event.get("message") or "").replace("\n", " ")
+        color = str(event.get("color") or "#22d3ee")
+
+        self.peek_bg_photo = self._render_pill_bg(
+            self.PEEK_WIDTH, self.PEEK_HEIGHT, color, radius=self.PEEK_HEIGHT
+        )
+        self.peek_canvas.itemconfig(self.peek_bg_id, image=self.peek_bg_photo)
+        self.peek_canvas.itemconfig(self.peek_icon_id, text=icon)
+        self.peek_canvas.itemconfig(self.peek_title_id, text=sender[:34])
+        self.peek_canvas.itemconfig(self.peek_msg_id, text=msg[:44])
+
+        if auto_expand_context:
+            self._expand_active_event_context()
+            return
+
+        self.island_mode = "peek"
+        self._hide_all_island_views()
+        self.peek_canvas.pack(fill="both", expand=True)
+        self._place_window(self.PEEK_WIDTH, self.PEEK_HEIGHT, self.PEEK_HEIGHT)
+        self._peek_dismiss_after_id = self.root.after(8000, self.dismiss_island_event)
+
+    def _expand_active_event_context(self) -> None:
+        ev = self.active_event
+        if not ev:
+            return
+        self._cancel_peek_timer()
+        self.island_mode = "context"
+        icon = str(ev.get("icon") or "🔔")
+        app_name = str(ev.get("app") or "Notification")
+        sender = str(ev.get("sender") or app_name)
+        msg = str(ev.get("message") or "")
+        color = str(ev.get("color") or "#22d3ee")
+
+        self.ctx_bg_photo = self._render_pill_bg(
+            self.CONTEXT_WIDTH, self.CONTEXT_HEIGHT, color, radius=28
+        )
+        self.ctx_canvas.itemconfig(self.ctx_bg_id, image=self.ctx_bg_photo)
+        self.ctx_header_lbl.config(text=f"{icon} {app_name} • {sender[:26]}", fg=color)
+        self.ctx_msg_text.config(state="normal")
+        self.ctx_msg_text.delete("1.0", "end")
+        self.ctx_msg_text.insert("1.0", msg)
+        self.ctx_msg_text.config(state="disabled")
+
+        self.ctx_reply_row.pack_forget()
+        self.ctx_actions_row.pack_forget()
+        if ev.get("can_reply"):
+            self.ctx_reply_var.set("")
+            self.ctx_reply_row.pack(fill="x")
+            self.root.after(40, self.ctx_reply_entry.focus_force)
+        else:
+            self.ctx_actions_row.pack(fill="x")
+
+        self._hide_all_island_views()
+        self.ctx_canvas.pack(fill="both", expand=True)
+        self._place_window(self.CONTEXT_WIDTH, self.CONTEXT_HEIGHT, 28)
+
+    def dismiss_island_event(self) -> None:
+        self._cancel_peek_timer()
+        self.active_event = None
+        if not self.is_expanded:
+            self.island_mode = "idle"
+            self._hide_all_island_views()
+            self.idle_frame.pack(fill="both", expand=True)
+            self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, self.IDLE_HEIGHT)
+
+    def _send_island_reply_async(self) -> None:
+        ev = self.active_event
+        txt = self.ctx_reply_var.get().strip()
+        if not ev or not txt:
+            return
+        app_name = str(ev.get("app") or "WhatsApp")
+        sender = str(ev.get("sender") or "")
+        self.ctx_reply_var.set("")
+        self.ctx_msg_text.config(state="normal")
+        self.ctx_msg_text.insert("end", f"\n\nYou: {txt} (sending...)")
+        self.ctx_msg_text.config(state="disabled")
+
+        def _worker():
+            try:
+                from island_notifications import dispatch_inline_reply
+                ok, status_msg = dispatch_inline_reply(app_name, sender, txt)
+            except Exception as exc:
+                ok, status_msg = False, str(exc)
+
+            def _done():
+                self.ctx_msg_text.config(state="normal")
+                self.ctx_msg_text.delete("1.0", "end")
+                self.ctx_msg_text.insert("1.0", f"{'✅' if ok else '⚠️'} {status_msg}")
+                self.ctx_msg_text.config(state="disabled")
+                self._peek_dismiss_after_id = self.root.after(2600, self.dismiss_island_event)
+
+            if not self._stop_all.is_set():
+                try:
+                    self.root.after(0, _done)
+                except RuntimeError:
+                    pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _peek_system_health(self) -> None:
+        try:
+            from island_notifications import get_system_health_snapshot
+            snap = get_system_health_snapshot()
+            temp_txt = f" • Temp {snap['temp_c']:.0f}°C" if snap.get("temp_c") is not None else ""
+            ram = snap["ram_pct"]
+            color = "#f43f5e" if ram >= 90 else ("#f59e0b" if ram >= 80 else "#10b981")
+            ev = {
+                "id": int(time.time()),
+                "kind": "alert",
+                "app": "System Health",
+                "sender": f"RAM {ram:.0f}% • CPU {snap['cpu_pct']:.0f}%",
+                "message": f"Live laptop metrics:\n• RAM Usage: {ram:.1f}%\n• CPU Load: {snap['cpu_pct']:.1f}%{temp_txt}",
+                "icon": "📊",
+                "color": color,
+                "can_reply": False,
+            }
+            if self.is_expanded:
+                self.set_expanded(False)
+            self.show_island_event(ev, auto_expand_context=True)
+        except Exception:
+            pass
+
+    def _peek_demo_notification(self) -> None:
+        ev = {
+            "id": int(time.time()),
+            "kind": "notification",
+            "app": "WhatsApp",
+            "sender": "Demo Contact",
+            "message": "Dynamic Island preview! Tap Reply below to test inline messaging without opening WhatsApp.",
+            "icon": "💬",
+            "color": "#22c55e",
+            "can_reply": True,
+        }
+        if self.is_expanded:
+            self.set_expanded(False)
+        self.show_island_event(ev, auto_expand_context=False)
+
+    def _start_island_monitor(self) -> None:
+        """Background watcher for WhatsApp/Instagram toasts, high RAM/CPU/Temp, and reminders."""
+        def _worker():
+            try:
+                from island_notifications import (
+                    fetch_windows_toast_notifications,
+                    filter_allowed_notifications,
+                    get_system_health_snapshot,
+                    check_due_island_reminder,
+                    IslandAlertTracker,
+                )
+            except Exception:
+                return
+
+            tracker = IslandAlertTracker(cooldown_sec=180.0)
+            # Seed existing toast IDs so old history doesn't burst on startup
+            try:
+                filter_allowed_notifications(fetch_windows_toast_notifications(), seen_ids=self._seen_toast_ids)
+            except Exception:
+                pass
+
+            while not self._stop_all.is_set():
+                time.sleep(5.0)
+                if self._stop_all.is_set():
+                    break
+                # 1. Check new WhatsApp / Instagram / messaging notifications
+                try:
+                    raw_toasts = fetch_windows_toast_notifications()
+                    fresh = filter_allowed_notifications(raw_toasts, seen_ids=self._seen_toast_ids)
+                    if fresh:
+                        latest = fresh[-1]
+                        self.root.after(0, lambda e=latest: self.show_island_event(e, False))
+                        continue
+                except Exception:
+                    pass
+
+                # 2. Check due reminders / alarms / prayers
+                try:
+                    due = check_due_island_reminder(self._seen_reminder_keys)
+                    if due:
+                        self.root.after(0, lambda e=due: self.show_island_event(e, False))
+                        continue
+                except Exception:
+                    pass
+
+                # 3. Check RAM / CPU / Temp threshold alerts
+                try:
+                    snap = get_system_health_snapshot()
+                    alert = tracker.evaluate(snap)
+                    if alert:
+                        self.root.after(0, lambda e=alert: self.show_island_event(e, False))
+                    elif not self.is_expanded and self.island_mode == "idle":
+                        # Subtle idle status dot shifts color for live RAM pressure
+                        col = "#f43f5e" if snap["ram_pct"] >= 90 else ("#f59e0b" if snap["ram_pct"] >= 82 else "#10b981")
+                        self.root.after(0, lambda c=col: self.idle_canvas.itemconfig(self.status_dot, fill=c))
+                except Exception:
+                    pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def set_expanded(self, show: bool) -> None:
+        self._cancel_peek_timer()
         self.root.deiconify()
         self.is_expanded = bool(show)
+        self._hide_all_island_views()
         if self.is_expanded:
-            self.idle_frame.pack_forget()
+            self.island_mode = "bar"
             self._hide_reply_tray()
             self.drawer_outer.pack(fill="both", expand=True)
             self._place_window(self.BAR_WIDTH, self.BAR_HEIGHT, self.BAR_HEIGHT)
@@ -614,7 +948,7 @@ class DynamicIslandApp:
             self.root.after(25, self.entry.focus_force)
             self.entry.icursor("end")
         else:
-            self.drawer_outer.pack_forget()
+            self.island_mode = "idle"
             self.idle_frame.pack(fill="both", expand=True)
             self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, self.IDLE_HEIGHT)
 
