@@ -3504,8 +3504,10 @@ body.war-room-active .stage-fullscreen-fab:hover {
 
 .message-card {
   display: flex;
-  gap: 12px;
-  max-width: 86%;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  max-width: 100%;
   animation: fadeIn 0.25s ease-out;
 }
 
@@ -3514,19 +3516,19 @@ body.war-room-active .stage-fullscreen-fab:hover {
   to { opacity: 1; transform: translateY(0); }
 }
 
-.assistant-card { align-self: flex-start; }
-.user-card { align-self: flex-end; flex-direction: row-reverse; }
+.assistant-card { align-self: stretch; align-items: flex-start; }
+.user-card { align-self: stretch; align-items: flex-end; }
 
 .message-avatar {
-  width: 32px;
-  height: 32px;
+  width: 24px;
+  height: 24px;
   border-radius: 50% !important;
   display: flex;
   align-items: center;
   justify-content: center;
   font-family: var(--font-display);
   font-weight: 900;
-  font-size: 13px;
+  font-size: 11px;
   flex-shrink: 0;
 }
 
@@ -3565,12 +3567,15 @@ body.war-room-active .stage-fullscreen-fab:hover {
 }
 
 .message-body {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   background: rgba(14, 22, 40, 0.85);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-dim);
   border-radius: 8px;
-  padding: 11px 15px;
+  padding: 10px 13px;
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25);
 }
 
@@ -4878,7 +4883,7 @@ body.war-room-active .stage-fullscreen-fab:hover {
     gap: 10px;
   }
   .message-card {
-    max-width: 96%;
+    max-width: 100%;
   }
   .chat-input-bar {
     padding: 8px 12px;
