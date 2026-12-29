@@ -279,6 +279,19 @@ class TestPhase1Features(unittest.TestCase):
         self.assertEqual(circle_search.build_web_search_query("Albert Einstein", err_msg), "Albert Einstein")
         self.assertEqual(circle_search.build_web_search_query("", "Ada Lovelace"), "Ada Lovelace")
 
+        # Assistant preamble stripping ("Sir, the verbatim text is: ans" -> "ans")
+        self.assertEqual(circle_search.strip_assistant_preamble("Sir, the verbatim text is: ans"), "ans")
+        self.assertEqual(
+            circle_search.build_web_search_query(
+                "Extract and transcribe ONLY the exact verbatim text inside the cropped image.",
+                "Sir, the verbatim text is: ans",
+            ),
+            "ans",
+        )
+        # Photo vs Text intent detection for Google Lens vs Google Search in Chrome
+        self.assertTrue(circle_search.is_photo_search_intent("who is this?", "This photo shows a portrait."))
+        self.assertFalse(circle_search.is_photo_search_intent("ocr text", "Sir, the verbatim text is: ans"))
+
         # Save cropped PNG helper writes valid PNG file
         with tempfile.TemporaryDirectory() as td:
             saved_p = circle_search.save_crop_png_to_file(b"\x89PNG\r\n\x1a\n", dest_dir=td)

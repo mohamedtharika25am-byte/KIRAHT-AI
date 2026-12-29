@@ -14,6 +14,7 @@ import io
 import json
 import math
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -140,16 +141,82 @@ def is_error_reply(text: str) -> bool:
     return any(m in low for m in markers)
 
 
+def strip_assistant_preamble(text: str) -> str:
+    """Removes conversational lead-ins like 'Sir, the verbatim text is:' so web search gets only real text."""
+    s = clean_plain_reply(text)
+    if not s:
+        return ""
+    patterns = (
+        r"^(?:sir|boss|hello|hi)[\s,]+(?:the\s+)?(?:verbatim\s+|extracted\s+|exact\s+|visible\s+)?(?:text|content|answer|code|words?)\s*(?:is|reads?|says?|are)?\s*[:\-]\s*",
+        r"^(?:the\s+)?(?:verbatim\s+|extracted\s+|exact\s+|visible\s+)?(?:text|content|answer|message)\s*(?:in\s+the\s+image\s*)?(?:is|reads?|says?|are)?\s*[:\-]\s*",
+        r"^(?:here\s+is\s+(?:the\s+)?(?:text|answer|result)\s*[:\-]\s*)",
+        r"^(?:sir|boss)[\s,]+",
+    )
+    for pat in patterns:
+        s = re.sub(pat, "", s, flags=re.IGNORECASE).strip()
+    s = s.strip().strip('"').strip("'").strip()
+    return s
+
+
+def is_photo_search_intent(user_query: str, valid_answer: str) -> bool:
+    """Returns True when the circled region looks like a photo/object/person better searched via Google Lens."""
+    uq = (user_query or "").strip().lower()
+    va = (valid_answer or "").strip().lower()
+    if any(k in uq for k in ("ocr", "text", "letter", "copy text", "read", "translate", "error", "code", "meaning")):
+        return False
+    if uq and not any(k in uq for k in ("who", "what is this", "identify", "photo", "pic", "picture", "image", "logo", "person", "product")):
+        return False
+    if any(k in va for k in ("verbatim text", "extracted text", "code initializes", "function", "syntax", "error:")):
+        return False
+    if any(k in va for k in ("photo", "picture", "portrait", "person", "actor", "logo", "object", "image shows", "depicts")):
+        return True
+    return not uq and not va
+
+
 def build_web_search_query(user_query: str, valid_answer: str) -> str:
-    """Builds a clean Google search query, never propagating error/offline status text."""
-    uq = (user_query or "").strip()
-    va = (valid_answer or "").strip()
-    if va and not is_error_reply(va):
-        candidate = f"{va.splitlines()[0][:100]} {uq}".strip() if uq else va.splitlines()[0][:120]
-        return candidate
-    if uq and not is_error_reply(uq):
-        return uq[:120]
+    """Builds a clean Google search query, stripping assistant preambles and never propagating errors."""
+    uq = strip_assistant_preamble(user_query) if not is_error_reply(user_query) else ""
+    va = strip_assistant_preamble(valid_answer) if not is_error_reply(valid_answer) else ""
+    if uq and not any(k in uq.lower() for k in ("ocr", "extract", "verbatim", "identify", "who is", "what is this", "explain the code", "explain this")):
+        return uq[:140]
+    if va:
+        first_line = next((ln.strip() for ln in va.splitlines() if ln.strip()), "")
+        return first_line[:140]
+    if uq:
+        return uq[:140]
     return ""
+
+
+def copy_image_to_clipboard(crop_png: bytes) -> bool:
+    """Copies cropped PNG bytes to the Windows clipboard as CF_DIB so Ctrl+V pastes into Google Lens."""
+    if sys.platform != "win32" or not crop_png:
+        return False
+    try:
+        import win32clipboard
+        img = Image.open(io.BytesIO(crop_png)).convert("RGB")
+        buf = io.BytesIO()
+        img.save(buf, "BMP")
+        dib = buf.getvalue()[14:]  # Strip 14-byte BMP file header for CF_DIB
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+            win32clipboard.SetClipboardData(win32clipboard.CF_DIB, dib)
+        finally:
+            win32clipboard.CloseClipboard()
+        return True
+    except Exception:
+        return False
+
+
+def _open_url_in_chrome(url: str) -> None:
+    """Opens URL explicitly in Google Chrome, falling back to default browser if unavailable."""
+    try:
+        from tools import _open_url_visible
+        _open_url_visible(url, target_browser="chrome")
+        return
+    except Exception:
+        pass
+    webbrowser.open(url)
 
 
 def clean_plain_reply(text: str) -> str:
@@ -422,7 +489,7 @@ class CircleSearchOverlay:
             tools_row, text="📄 OCR Text", bg=BG_CARD, fg="#a5b4fc",
             relief="flat", bd=0, font=("Segoe UI", -11, "bold"),
             padx=8, pady=3, cursor="hand2",
-            command=lambda: self._run_query("Extract and transcribe ONLY the exact verbatim text inside the cropped image. No commentary.")
+            command=lambda: self._run_query("Output ONLY the exact raw text visible inside this image. Do NOT say 'Sir' or add any introduction, prefix, or commentary.")
         ).pack(side="left", padx=(0, 5))
         tk.Button(
             tools_row, text="💾 Save", bg=BG_CARD, fg="#34d399",
@@ -602,13 +669,38 @@ class CircleSearchOverlay:
         self.win.clipboard_append(self.last_reply)
 
     def _open_web_search(self) -> None:
-        query = build_web_search_query(self.q_var.get(), self.last_valid_answer)
+        uq = self.q_var.get()
+        va = self.last_valid_answer
+
+        # Photo / Person / Object -> copy image to clipboard + save + open Google Lens in Chrome
+        if self.last_crop_png and is_photo_search_intent(uq, va):
+            copied = copy_image_to_clipboard(self.last_crop_png)
+            saved_path = ""
+            try:
+                saved_path = save_crop_png_to_file(self.last_crop_png)
+            except Exception:
+                pass
+            _open_url_in_chrome("https://lens.google.com/")
+            hint = "📸 Photo copied & saved! Press Ctrl+V in Google Lens (Chrome) to search visually." if copied else "📸 Opened Google Lens in Chrome — upload the saved image."
+            if saved_path:
+                hint += f"\nSaved: {saved_path}"
+            self._set_reply(hint, question=self.last_question or None)
+            return
+
+        # Text / Letters / OCR -> strip preamble, copy clean text, open Google Search in Chrome
+        query = build_web_search_query(uq, va)
         if not query:
             self._set_reply(
-                "Type search keywords in the box above (e.g., name or error text) then click 🌐 Web Search, or click 💾 Save."
+                "Type search keywords in the box above or click 📄 OCR Text first, then click 🌐 Web Search (opens in Chrome)."
             )
             return
-        webbrowser.open(f"https://www.google.com/search?q={urllib.parse.quote_plus(query)}")
+        try:
+            self.win.clipboard_clear()
+            self.win.clipboard_append(query)
+        except Exception:
+            pass
+        _open_url_in_chrome(f"https://www.google.com/search?q={urllib.parse.quote_plus(query)}")
+        self._set_reply(f"🌐 Searching Chrome for:\n{query}", question=self.last_question or None)
 
     def close(self) -> None:
         self._voice_stop.set()
