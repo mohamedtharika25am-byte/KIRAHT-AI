@@ -50,6 +50,19 @@ _OPEN_WRITE_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 
+_SEARCH_SITE_RE = re.compile(
+    r"^(?:please\s+)?(?:open|launch|go\s+to)\s+(?P<site>[a-zA-Z0-9_\-\s\.]+?)\s+"
+    r"(?:and|then)\s+(?:search|find|look\s+up)(?:\s+for)?\s+(?P<query>.+)$",
+    re.IGNORECASE,
+)
+
+_MSG_APP_RE = re.compile(
+    r"^(?:please\s+)?(?:open|launch)\s+(?P<app>whatsapp|instagram|telegram|discord|mail|gmail)\s+"
+    r"(?:and|then)\s+(?P<verb>type|send)\s+(?:a\s+)?(?:message|msg)\s+to\s+"
+    r"(?P<contact>[a-zA-Z0-9_\-\s]+?)(?:\s*[:\-]\s*(?P<payload>.+))?$",
+    re.IGNORECASE,
+)
+
 
 def classify_user_intent(user_text: str) -> IntentPlan:
     """
@@ -60,11 +73,41 @@ def classify_user_intent(user_text: str) -> IntentPlan:
     if not raw:
         return IntentPlan(intent="empty", reason="blank input")
 
+    try:
+        from computer_use.languages import normalize_tanglish_command
+        normalized = normalize_tanglish_command(raw)
+        if normalized:
+            raw = normalized
+    except Exception:
+        pass
+
     low = raw.lower()
 
     # 1. AI Mind Space memory commands
     if re.match(r"^(?:/remember|remember(?:\s+that)?|save\s+to\s+memory|mind\s+space\s+(?:add|save)|note\s+panniko|/forget|forget\b|/mindspace|what\s+do\s+you\s+remember)", low):
         return IntentPlan(intent="mind_space", payload=raw, reason="persistent memory command")
+
+    # 1b. Open <site> and search for <query> (also handles Tanglish "YouTube la X search pannu")
+    m_ss = _SEARCH_SITE_RE.match(raw)
+    if m_ss:
+        return IntentPlan(
+            intent="search_site",
+            app=m_ss.group("site").strip().lower(),
+            payload=m_ss.group("query").strip(),
+            reason="open site and search query",
+        )
+
+    # 1c. Open <messaging app> and type/send message to <contact>
+    m_ma = _MSG_APP_RE.match(raw)
+    if m_ma:
+        verb = m_ma.group("verb").lower()
+        return IntentPlan(
+            intent="send_app_message" if verb == "send" else "type_app_message",
+            app=m_ma.group("app").strip().lower(),
+            target=m_ma.group("contact").strip(),
+            payload=(m_ma.group("payload") or "").strip(),
+            reason=f"{verb} message in app",
+        )
 
     # 2. Read/Copy Message from a messaging app (MUST NOT be hijacked by literal 'copy')
     for pat in _READ_MSG_PATTERNS:

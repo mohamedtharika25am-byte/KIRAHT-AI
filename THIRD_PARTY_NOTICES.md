@@ -13,6 +13,8 @@ The reused/adapted modules live under `computer_use/`:
 - `computer_use/win_interrupt.py` (adapted from `src/freefall/act/interrupt_win.py`)
 - `computer_use/executor.py` (adapted from `src/freefall/act/executor.py`)
 - `computer_use/safety_gate.py` (adapted policy concepts from `src/freefall/safety/gate.py`)
+- `computer_use/languages.py` (adapted from `src/freefall/audio/languages.py`, extended for Tamil/Tanglish)
+- `computer_use/screen_observer.py` (secret-field regex adapted from `src/freefall/elements.py`)
 
 ---
 
