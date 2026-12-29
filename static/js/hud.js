@@ -6250,22 +6250,29 @@
   const btnCloseIslandApps = document.getElementById('btn-close-island-apps');
   const islandAppsGrid = document.getElementById('island-apps-grid');
   const btnSaveIslandApps = document.getElementById('btn-save-island-apps');
-  let selectedIslandApps = new Set();
+  const islandCustomAppInput = document.getElementById('island-custom-app-input');
+  const btnAddCustomIslandApp = document.getElementById('btn-add-custom-island-app');
+  const btnIslandSelectAll = document.getElementById('btn-island-select-all');
+  const btnIslandClearAll = document.getElementById('btn-island-clear-all');
+  const DEFAULT_ISLAND_APPS = ['whatsapp', 'instagram', 'telegram', 'discord', 'outlook', 'gmail', 'mail', 'messages', 'phone link', 'teams', 'slack'];
+  let availableIslandApps = [...DEFAULT_ISLAND_APPS];
+  let selectedIslandApps = new Set(DEFAULT_ISLAND_APPS);
 
   function renderIslandAppChips(available, active) {
     if (!islandAppsGrid) return;
+    availableIslandApps = Array.from(new Set([...(available || DEFAULT_ISLAND_APPS).map(a => String(a).toLowerCase()), ...(active || []).map(a => String(a).toLowerCase())]));
     selectedIslandApps = new Set((active || []).map(a => String(a).toLowerCase()));
-    islandAppsGrid.innerHTML = (available || []).map(app => {
+    islandAppsGrid.innerHTML = availableIslandApps.map(app => {
       const low = String(app).toLowerCase();
       const on = selectedIslandApps.has(low);
-      return `<button type="button" class="hud-nav-toggle-btn" data-island-app="${escapeHtml(low)}" style="padding:6px 12px; border-color:${on ? '#22d3ee' : 'rgba(148,163,184,0.3)'}; background:${on ? 'rgba(34,211,238,0.18)' : 'rgba(15,23,42,0.7)'}; color:${on ? '#e0f2fe' : '#94a3b8'};">${on ? '✓ ' : ''}${escapeHtml(app.toUpperCase())}</button>`;
+      return `<button type="button" class="hud-nav-toggle-btn" data-island-app="${escapeHtml(low)}" style="padding:6px 12px; cursor:pointer; border-color:${on ? '#22d3ee' : 'rgba(148,163,184,0.35)'}; background:${on ? 'rgba(34,211,238,0.22)' : 'rgba(15,23,42,0.75)'}; color:${on ? '#f0f9ff' : '#94a3b8'};">${on ? '☑ ' : '☐ '}${escapeHtml(app.toUpperCase())}</button>`;
     }).join('');
     islandAppsGrid.querySelectorAll('[data-island-app]').forEach(btn => {
       btn.addEventListener('click', () => {
         const key = btn.getAttribute('data-island-app');
         if (selectedIslandApps.has(key)) selectedIslandApps.delete(key);
         else selectedIslandApps.add(key);
-        renderIslandAppChips(available, Array.from(selectedIslandApps));
+        renderIslandAppChips(availableIslandApps, Array.from(selectedIslandApps));
       });
     });
   }
@@ -6273,14 +6280,33 @@
   async function openIslandAppsModal() {
     if (!islandAppsModal) return;
     islandAppsModal.style.display = 'flex';
+    // Render defaults immediately so selection options are ALWAYS visible even if backend is stale
+    renderIslandAppChips(DEFAULT_ISLAND_APPS, Array.from(selectedIslandApps));
     try {
       const r = await fetch('/api/island/apps');
-      const d = await r.json();
-      renderIslandAppChips(d.available_apps || [], d.allowed_apps || []);
-    } catch (e) {
-      if (islandAppsGrid) islandAppsGrid.innerHTML = '<div class="notes-empty-state">Failed to load app settings.</div>';
-    }
+      if (r.ok) {
+        const d = await r.json();
+        if (Array.isArray(d.available_apps) && d.available_apps.length) {
+          renderIslandAppChips(d.available_apps, d.allowed_apps || d.available_apps);
+        }
+      }
+    } catch (e) {}
   }
+
+  if (btnAddCustomIslandApp && islandCustomAppInput) {
+    const addCustom = () => {
+      const val = islandCustomAppInput.value.trim().toLowerCase();
+      if (!val) return;
+      if (!availableIslandApps.includes(val)) availableIslandApps.push(val);
+      selectedIslandApps.add(val);
+      islandCustomAppInput.value = '';
+      renderIslandAppChips(availableIslandApps, Array.from(selectedIslandApps));
+    };
+    btnAddCustomIslandApp.addEventListener('click', addCustom);
+    islandCustomAppInput.addEventListener('keydown', e => { if (e.key === 'Enter') addCustom(); });
+  }
+  if (btnIslandSelectAll) btnIslandSelectAll.addEventListener('click', () => renderIslandAppChips(availableIslandApps, availableIslandApps));
+  if (btnIslandClearAll) btnIslandClearAll.addEventListener('click', () => renderIslandAppChips(availableIslandApps, []));
 
   if (btnIslandAppsModal) btnIslandAppsModal.addEventListener('click', openIslandAppsModal);
   if (btnCloseIslandApps) btnCloseIslandApps.addEventListener('click', () => { if (islandAppsModal) islandAppsModal.style.display = 'none'; });

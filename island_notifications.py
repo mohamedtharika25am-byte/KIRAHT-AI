@@ -56,17 +56,60 @@ def load_allowed_apps(config_path: str = ISLAND_CONFIG_FILE) -> List[str]:
 
 
 def save_allowed_apps(apps: List[str], config_path: str = ISLAND_CONFIG_FILE) -> List[str]:
-    """Persists selected notification apps cleanly to island_config.json."""
+    """Persists selected notification apps cleanly to island_config.json (preserving scale)."""
     cleaned = []
     for a in apps:
         low = str(a).strip().lower()
         if low and low not in cleaned:
             cleaned.append(low)
+    existing: Dict[str, Any] = {}
+    if os.path.exists(config_path):
+        try:
+            with open(config_path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+                if isinstance(raw, dict):
+                    existing = raw
+        except Exception:
+            existing = {}
+    existing["allowed_apps"] = cleaned
     tmp = f"{config_path}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"allowed_apps": cleaned}, f, indent=2)
+        json.dump(existing, f, indent=2)
     os.replace(tmp, config_path)
     return cleaned
+
+
+def load_island_scale(config_path: str = ISLAND_CONFIG_FILE) -> float:
+    """Loads saved Dynamic Island size multiplier (default 1.0, clamped 0.8..1.4)."""
+    if not os.path.exists(config_path):
+        return 1.0
+    try:
+        with open(config_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        val = float(data.get("scale", 1.0))
+        return max(0.8, min(1.4, round(val, 2)))
+    except Exception:
+        return 1.0
+
+
+def save_island_scale(scale: float, config_path: str = ISLAND_CONFIG_FILE) -> float:
+    """Saves Dynamic Island size multiplier to island_config.json (preserving allowed_apps)."""
+    clamped = max(0.8, min(1.4, round(float(scale), 2)))
+    existing: Dict[str, Any] = {}
+    if os.path.exists(config_path):
+        try:
+            with open(config_path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+                if isinstance(raw, dict):
+                    existing = raw
+        except Exception:
+            existing = {}
+    existing["scale"] = clamped
+    tmp = f"{config_path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(existing, f, indent=2)
+    os.replace(tmp, config_path)
+    return clamped
 
 
 _SHORTENERS = ("bit.ly", "tinyurl.com", "is.gd", "rb.gy", "cutt.ly", "shorturl.at", "t.co", "ow.ly")

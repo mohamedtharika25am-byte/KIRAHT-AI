@@ -999,8 +999,16 @@
         <div style="font-size:11.5px; color:var(--text-muted); margin-bottom:10px;">
           Select which apps can pop notifications on your KIRAHT AI Dynamic Island:
         </div>
-        <div id="island-apps-grid" style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px;"></div>
-        <div style="display:flex; justify-content:flex-end;">
+        <div id="island-apps-grid" style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px;"></div>
+        <div style="display:flex; gap:6px; margin-bottom:12px;">
+          <input type="text" id="island-custom-app-input" class="rem-input-text" placeholder="Add custom app name (e.g. spotify, snapchat)..." style="flex:1;">
+          <button class="hud-nav-toggle-btn" id="btn-add-custom-island-app" type="button" style="padding:6px 10px;">+ ADD</button>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <div style="display:flex; gap:6px;">
+            <button class="hud-nav-toggle-btn" id="btn-island-select-all" type="button" style="padding:5px 10px;">Select All</button>
+            <button class="hud-nav-toggle-btn" id="btn-island-clear-all" type="button" style="padding:5px 10px;">Clear</button>
+          </div>
           <button class="btn-add-reminder" id="btn-save-island-apps" type="button">💾 SAVE APPS</button>
         </div>
       </div>

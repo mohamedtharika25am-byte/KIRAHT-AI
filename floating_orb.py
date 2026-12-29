@@ -315,6 +315,12 @@ class DynamicIslandApp:
         self._last_toggle_ts = 0.0
         self.custom_x: Optional[int] = None
         self.custom_y: int = 8
+        try:
+            from island_notifications import load_island_scale
+            self.ui_scale = load_island_scale()
+        except Exception:
+            self.ui_scale = 1.0
+        self._apply_scale_dimensions(self.ui_scale)
 
         self._build_idle_pill()
         self._build_fluid_cloud()
@@ -701,6 +707,13 @@ class DynamicIslandApp:
         self.menu.add_command(label="🛡️ Check Clipboard Link", command=self._peek_clipboard_link_safety)
         self.menu.add_command(label="🔔 Test Notification Peek", command=self._peek_demo_notification)
         self.menu.add_command(label="🌐 Open Full Web HUD", command=self._open_full_hud)
+        self.size_menu = tk.Menu(
+            self.menu, tearoff=0, bg=BG_DARK, fg=TEXT_PRIMARY,
+            activebackground="#123066", activeforeground=BORDER_CYAN
+        )
+        for lbl, mult in (("Compact (0.85×)", 0.85), ("Normal (1.0×)", 1.0), ("Large (1.2×)", 1.2), ("Extra Large (1.35×)", 1.35)):
+            self.size_menu.add_command(label=lbl, command=lambda m=mult: self.set_island_scale(m))
+        self.menu.add_cascade(label="📐 Resize Island", menu=self.size_menu)
         self.menu.add_separator()
         self.menu.add_command(label="🔄 Reset Top-Center Position", command=self._reset_center_pos)
         self.menu.add_command(label="✖ Quit Floating Pill", command=self.shutdown)
@@ -730,6 +743,66 @@ class DynamicIslandApp:
         self.drawer_outer.itemconfig(self.drawer_bg_id, image=self.bar_bg_photo)
         self.drawer_outer.coords(self.drawer_win_id, 18, 8)
         self.drawer_outer.itemconfig(self.drawer_win_id, width=self.BAR_WIDTH - 36, height=self.BAR_HEIGHT - 16)
+
+    def _apply_scale_dimensions(self, scale: float) -> None:
+        s = max(0.8, min(1.4, float(scale)))
+        self.ui_scale = s
+        self.IDLE_WIDTH = int(round(152 * s))
+        self.IDLE_HEIGHT = int(round(40 * s))
+        self.FLUID_WIDTH = int(round(286 * s))
+        self.FLUID_HEIGHT = int(round(44 * s))
+        self.PEEK_WIDTH = int(round(344 * s))
+        self.PEEK_HEIGHT = int(round(50 * s))
+        self.CONTEXT_WIDTH = int(round(428 * s))
+        self.CONTEXT_HEIGHT = int(round(176 * s))
+        self.BAR_WIDTH = int(round(520 * s))
+        self.BAR_HEIGHT = int(round(62 * s))
+        self.REPLY_HEIGHT = int(round(208 * s))
+
+    def set_island_scale(self, scale: float) -> None:
+        """Resizes the Dynamic Island across all modes & persists choice to island_config.json."""
+        try:
+            from island_notifications import save_island_scale
+            saved = save_island_scale(scale)
+        except Exception:
+            saved = max(0.8, min(1.4, float(scale)))
+        self._apply_scale_dimensions(saved)
+
+        # Re-render pill backgrounds at new exact dimensions
+        try:
+            self.pill_bg_photo = self._render_pill_bg(self.IDLE_WIDTH, self.IDLE_HEIGHT, "#22d3ee", radius=self.IDLE_HEIGHT)
+            self.idle_canvas.config(width=self.IDLE_WIDTH, height=self.IDLE_HEIGHT)
+            self.idle_canvas.itemconfig(1, image=self.pill_bg_photo)
+            self.idle_canvas.coords(self.status_dot, self.IDLE_WIDTH - 22, self.IDLE_HEIGHT // 2 - 4, self.IDLE_WIDTH - 14, self.IDLE_HEIGHT // 2 + 4)
+
+            self.fluid_bg_photo = self._render_pill_bg(self.FLUID_WIDTH, self.FLUID_HEIGHT, "#22d3ee", radius=self.FLUID_HEIGHT)
+            self.fluid_canvas.config(width=self.FLUID_WIDTH, height=self.FLUID_HEIGHT)
+            self.fluid_canvas.itemconfig(self.fluid_bg_id, image=self.fluid_bg_photo)
+
+            self.bar_bg_photo = self._render_pill_bg(self.BAR_WIDTH, self.BAR_HEIGHT, BORDER_CYAN, radius=self.BAR_HEIGHT)
+            self.reply_bg_photo = self._render_pill_bg(self.BAR_WIDTH, self.REPLY_HEIGHT, BORDER_CYAN, radius=28)
+            self.drawer_outer.config(width=self.BAR_WIDTH, height=self.REPLY_HEIGHT if self.has_reply else self.BAR_HEIGHT)
+            self.drawer_outer.itemconfig(self.drawer_bg_id, image=self.reply_bg_photo if self.has_reply else self.bar_bg_photo)
+            self.drawer_outer.itemconfig(
+                self.drawer_win_id,
+                width=self.BAR_WIDTH - (32 if self.has_reply else 40),
+                height=(self.REPLY_HEIGHT - 20) if self.has_reply else (self.BAR_HEIGHT - 16),
+            )
+        except Exception:
+            pass
+
+        # Apply immediately to whichever view is active
+        if self.is_expanded:
+            self._place_window(
+                self.BAR_WIDTH,
+                self.REPLY_HEIGHT if self.has_reply else self.BAR_HEIGHT,
+                28 if self.has_reply else self.BAR_HEIGHT,
+                animate=True,
+            )
+        elif self.island_mode == "fluid":
+            self._place_window(self.FLUID_WIDTH, self.FLUID_HEIGHT, self.FLUID_HEIGHT, animate=True)
+        else:
+            self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, self.IDLE_HEIGHT, animate=True)
 
     def _apply_geom_now(self, w: int, h: int, radius: int) -> None:
         if self.custom_x is not None:
@@ -1604,6 +1677,14 @@ class DynamicIslandApp:
                             self._ui_queue.put(self._toggle_voice_hotkey)
                         elif cmd_raw == "FLUID":
                             self._ui_queue.put(self.show_fluid_cloud)
+                        elif cmd_raw.startswith("SCALE "):
+                            parts = raw.split(None, 1)
+                            if len(parts) == 2:
+                                try:
+                                    sv = float(parts[1])
+                                    self._ui_queue.put(lambda v=sv: self.set_island_scale(v))
+                                except ValueError:
+                                    pass
                         elif cmd_raw.startswith("TIMER "):
                             parts = raw.split(None, 2)
                             if len(parts) >= 2 and parts[1].isdigit():
