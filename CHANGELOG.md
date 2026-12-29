@@ -3,6 +3,28 @@ All notable changes, version upgrades, bug fixes, UI overhauls, and architectura
 
 Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), adhering to Semantic Versioning (`vMAJOR.MINOR.PATCH`).
 
+## 🚀 [v3.0.0] — 2026-12-29 (KIRAHT Computer-Use Engine — Phases 1–5)
+
+### 📌 Summary (சுருக்கம்):
+Integrated MIT-licensed Windows computer-use foundations from Freefall v0.4.0 into KIRAHT AI (`computer_use/`) while preserving 100% KIRAHT branding, UI, memory, models, and tools:
+1. **Phase 1 — Core Architecture (`computer_use/`, `THIRD_PARTY_NOTICES.md`, `web_server.py` — `3f65c4b`):**
+   - Pure-`ctypes` tagged Windows `SendInput` (`OUR_TAG = 0x05C7D1FE`, `TYPE_GAP_S = 0.015` for Windows 11 Notepad).
+   - Listen-only `WH_KEYBOARD_LL` + `WH_MOUSE_LL` user-input monitor & double-`Esc` `KillSwitch`.
+   - `SafetyGate`: **only sending messages requires confirmation** (`confirm_send_messages`, toggleable via `GET/POST /api/computer-use/config`).
+   - API key / token / URL credential redaction (`redact.py`) and unified `StateBus`.
+   - Note: `rustc`/`cargo` not installed on host, so pure-Python backend runs by default (`is_rust_backend_available()` ready for future Rust client integration).
+2. **Phase 2 — Voice/Tanglish & Screen Observer (`computer_use/languages.py`, `screen_observer.py`, `intent_planner.py` — `e77e759`):**
+   - Added Tamil (`ta`) + Tanglish (`ta-en`) normalization and natural command routing (`Chrome open pannu`, `YouTube la Python tutorial search pannu`, `WhatsApp open pannitu Tharik ku message send pannu: ...`).
+   - Built `observe_screen()`, `find_element()`, `screen_changed()`, and `SECRET_FIELD_NAME` filtering directly on top of `screen_brain.py`.
+3. **Phase 3 — Closed-Loop Desktop & Web Actions (`computer_use/actions.py` — `4faff96`):**
+   - Added `DesktopActions` (`click_element`, `click_at`, `type_text`, `press_keys`, `scroll`, `open_app`, `open_and_search_site`, `send_app_message`, `run_intent`) reusing `tools.launch_desktop_app()` and `system_tools.send_whatsapp_message()`.
+4. **Phase 4 — Web HUD Integration (`static/index.html`, `static/css/hud.css`, `static/js/hud.js` — `fa5ac62`):**
+   - Added live `#cu-state-pill` (`IDLE / LISTENING / THINKING / ACTING / VERIFYING / COMPLETED / FAILED`) and clickable **`Msg Confirm`** toggle (`#cu-confirm-send-toggle`) synced with `/api/computer-use/config`.
+5. **Phase 5 — Verification & Safety (`tests/test_computer_use_phase5.py`):**
+   - Verified Tanglish variants, redacted executor errors, OTP/PIN/CVV/card control filtering, performance smoke checks, and Web HUD markers.
+
+---
+
 ## ⚡ [v2.9.3] — 2026-12-29 (Instant Alt+Space, Fluid Morph, Link Safety Guard, Resize Presets, Live Media, Memory Vault & Offline Models)
 
 ### 📌 Summary (சுருக்கம்):
