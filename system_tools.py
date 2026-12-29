@@ -1851,6 +1851,78 @@ def dispatch_whatsapp_group(group_search_term: str, message: str, auto_send: boo
     """
     dispatch_whatsapp_desktop(group_search_term, message, auto_send=auto_send)
 
+
+def open_whatsapp_chat_and_copy_latest(target: str, call_me: str = "Sir") -> tuple[bool, str]:
+    """
+    Opens WhatsApp Desktop, navigates to the requested contact/group chat,
+    reads the actual latest visible message via Screen Vision, and copies ONLY
+    that real message text to the clipboard. Never fakes success by copying
+    the user's command words.
+    """
+    clean_target = (target or "").strip()
+    if not clean_target:
+        return False, f"{call_me}, please tell me which WhatsApp contact or group to check."
+
+    # 1. Bring WhatsApp to front or launch it
+    if not _activate_whatsapp_window():
+        try:
+            subprocess.Popen(["explorer.exe", "shell:AppsFolder\\5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"])
+        except Exception:
+            pass
+        for _ in range(12):
+            time.sleep(0.25)
+            if _activate_whatsapp_window():
+                break
+
+    if not is_whatsapp_focused():
+        _activate_whatsapp_window()
+        time.sleep(0.25)
+
+    if not is_whatsapp_focused():
+        return False, f"{call_me}, could not focus WhatsApp Desktop to open '{clean_target}'."
+
+    # 2. Search & open the requested chat
+    _press_key_hardware(VK_ESCAPE)
+    time.sleep(0.12)
+    _hotkey_ctrl(VK_F)
+    time.sleep(0.25)
+    _hotkey_ctrl(VK_A)
+    time.sleep(0.05)
+    _press_key_hardware(0x08)  # VK_BACK
+    time.sleep(0.05)
+    _set_clipboard_text(clean_target)
+    _hotkey_ctrl(VK_V)
+    time.sleep(0.65)
+    _press_key_hardware(VK_DOWN)
+    time.sleep(0.15)
+    _send_hardware_key(VK_RETURN)
+    time.sleep(0.95)
+
+    # 3. Extract the real latest message using Screen Vision (honest fallback if offline)
+    try:
+        from screen_brain import reason_over_screen
+        vis = reason_over_screen(
+            "Read ONLY the exact verbatim text of the latest (bottom-most) message inside the currently open WhatsApp chat. "
+            "Do NOT add quotes, commentary, or prefixes. If no message text is readable, respond with exactly: UNREADABLE",
+            call_me=call_me,
+            execute_action=False,
+        )
+        status = str(vis.get("status") or "").lower()
+        msg_text = str(vis.get("reply") or "").strip()
+        if status == "success" and msg_text and msg_text.upper() != "UNREADABLE":
+            # Avoid ever copying an assistant disclaimer/error message
+            low_m = msg_text.lower()
+            if not any(b in low_m for b in ("offline", "text-only", "requires online gemini", "failed")):
+                _set_clipboard_text(msg_text)
+                return True, f"{call_me}, opened '{clean_target}' in WhatsApp and copied the latest message:\n\"{msg_text}\""
+    except Exception:
+        pass
+
+    return True, (
+        f"{call_me}, opened '{clean_target}' in WhatsApp, but I could not automatically read the latest message text "
+        "(Vision unavailable/offline). Your clipboard was NOT overwritten."
+    )
+
 def sanitize_whatsapp_phone(raw_phone: str) -> str:
     """
     Standardizes any phone number into full international format without leading '+'

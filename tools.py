@@ -2064,6 +2064,30 @@ def resolve_and_open_contextual_file(user_text: str, call_me: str = "Sir") -> st
     )
 
 
+def is_reference_copy_request(raw_payload: str) -> bool:
+    """
+    Returns True when 'copy ...' refers to external content (e.g. 'the message from cd group',
+    'last message', 'that link') instead of literal text to place on the clipboard.
+    """
+    txt = (raw_payload or "").strip()
+    if not txt:
+        return True
+    # Explicitly quoted strings are literal unless they contain a clear meta-reference
+    if (txt.startswith('"') and txt.endswith('"')) or (txt.startswith("'") and txt.endswith("'")):
+        return False
+    low = txt.lower()
+    if re.search(
+        r"\b(?:the|last|latest|recent|new|first|this|that)\s+(?:message|msg|chat|reply|text|link|url|code|number|otp)\b",
+        low,
+    ):
+        return True
+    if re.search(r"\b(?:message|msg|chat|reply|messages)\s+from\b", low):
+        return True
+    if re.match(r"^(?:from|it|that|this|above|below|selected)\b", low):
+        return True
+    return False
+
+
 def is_generative_type_request(raw_payload: str) -> bool:
     """
     Returns True when a 'type/write ...' request asks KIRAHT to compose original content
@@ -2231,7 +2255,9 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
     copy_match = re.search(r"^(?:please\s+)?copy\s+(?:to\s+clipboard\s+)?(.+)$", user_text.strip(), re.IGNORECASE)
     if copy_match and not cleaned.startswith("copy file"):
         text_to_copy = copy_match.group(1).strip()
-        return True, set_clipboard_text(text_to_copy, call_me)
+        if is_reference_copy_request(text_to_copy):
+            return False, ""
+        return True, set_clipboard_text(text_to_copy.strip('"').strip("'"), call_me)
 
     # 7. Native Bulletproof Screenshot Engine
     if re.search(r"\b(take\s+(?:a\s+)?screen\s*shot|screen\s*shot|capture\s+screen|screen\s+capture)\b", cleaned):
@@ -2828,6 +2854,10 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
             # If the user asks to generate content (e.g. "about napoleon history... 200 words"),
             # defer to the AI engine so it writes the full text inside TYPE_TEXT instead of typing the prompt verbatim.
             if type_sec and is_generative_type_request(type_sec.group(1)):
+                return False, ""
+
+            # Do not blindly execute semantic read/copy-message instructions as literal clipboard copy
+            if re.search(r"\b(?:copy|read|get|fetch|grab|check)\b", secondary_raw, re.IGNORECASE) and is_reference_copy_request(secondary_raw):
                 return False, ""
 
             if is_known_web and not is_known_desktop:

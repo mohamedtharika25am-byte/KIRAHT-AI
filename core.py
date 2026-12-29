@@ -2099,6 +2099,19 @@ def check_deterministic_intent(user_text: str, call_me: str = "Sir") -> Tuple[bo
     if is_ms:
         return True, ms_cat, ms_tool, ms_res
 
+    # 8.95 Intent-First Semantic Pre-Router (handles read/copy-message from apps honestly)
+    from intent_planner import classify_user_intent
+    plan = classify_user_intent(raw)
+    if plan.intent == "read_app_message" and plan.app == "whatsapp" and plan.target:
+        from system_tools import open_whatsapp_chat_and_copy_latest
+        _, wa_msg = open_whatsapp_chat_and_copy_latest(plan.target, call_me=call_me)
+        return True, "whatsapp", "open_whatsapp_chat_and_copy_latest", wa_msg
+    if plan.intent == "read_app_message" and plan.app != "whatsapp":
+        return True, "intent_planner", "read_app_message", (
+            f"{call_me}, I understood you want to read/copy the latest message from '{plan.target}' in {plan.app.title()}. "
+            "Automatic chat reading is currently wired for WhatsApp Desktop only — please open the chat or use 🎯 Circle-to-Search to copy text directly."
+        )
+
     # 9. Existing System & Laptop Operations (Tools Engine)
     from tools import execute_system_command
     handled, sys_res = execute_system_command(cleaned, call_me)
