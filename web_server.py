@@ -5,6 +5,7 @@ Runs locally at http://127.0.0.1:8000.
 """
 
 import asyncio
+from contextlib import asynccontextmanager
 import datetime
 import json
 import os
@@ -36,7 +37,26 @@ from core import (
 )
 from tools import execute_system_command
 
-app = FastAPI(title="KIRAHT AI Web HUD", version="0.2.1")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Pre-warms AI clients and manages the shared reminder/guardian watcher lifecycle."""
+    warm_up_clients()
+    watcher = getattr(_app.state, "reminder_watcher_task", None)
+    if watcher is None or watcher.done():
+        _app.state.reminder_watcher_task = asyncio.create_task(reminder_watcher_loop())
+    try:
+        yield
+    finally:
+        task = getattr(_app.state, "reminder_watcher_task", None)
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+
+app = FastAPI(title="KIRAHT AI Web HUD", version="0.2.1", lifespan=lifespan)
 
 # Allow localhost CORS
 app.add_middleware(
@@ -166,15 +186,6 @@ async def reminder_watcher_loop():
             break
         except Exception:
             await asyncio.sleep(2.0)
-
-
-@app.on_event("startup")
-async def on_startup():
-    """Pre-warms heavy AI clients and starts the shared alarm/reminder watcher on server start."""
-    warm_up_clients()
-    watcher = getattr(app.state, "reminder_watcher_task", None)
-    if watcher is None or watcher.done():
-        app.state.reminder_watcher_task = asyncio.create_task(reminder_watcher_loop())
 
 
 @app.post("/api/reminders/save")

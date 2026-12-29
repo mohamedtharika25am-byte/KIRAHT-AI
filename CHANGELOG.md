@@ -3,6 +3,28 @@ All notable changes, version upgrades, bug fixes, UI overhauls, and architectura
 
 Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), adhering to Semantic Versioning (`vMAJOR.MINOR.PATCH`).
 
+## ⚡ [v2.9.3] — 2026-12-29 (Instant Alt+Space, Fluid Morph, Link Safety Guard, Resize Presets, Live Media, Memory Vault & Offline Models)
+
+### 📌 Summary (சுருக்கம்):
+Completed reliability, security, offline AI, and UX upgrades:
+1. **Live Media Title & Memory Vault (`island_notifications.py`, `floating_orb.py`, `web_server.py`, `mind_space.py` — `d41e086`):**
+   - Added Windows 11 native WinRT SMTC media title/artist readout inside Fluid Cloud capsule.
+   - Added `GET/POST/DELETE /api/mindspace` and **`🧠 MEMORY`** vault modal in the Web HUD.
+   - Installed **`moondream:latest` (`1.7 GB`)** for offline Ollama vision and **`faster-whisper-small`** for sharper offline English/Tamil/Tanglish STT.
+2. **Smart Chrome OCR / Google Lens Routing (`circle_search.py` — `0823565`):**
+   - Added `strip_assistant_preamble()` so `"Sir, the verbatim text is: ans"` searches cleanly as `ans`.
+   - Routes text/OCR crops to Google Search in **Chrome** and photo/object crops to **Google Lens** in Chrome with `CF_DIB` clipboard copy.
+3. **Instant `Alt + Space`, Smooth Morph, Link Guard, Launcher & Apps Picker (`floating_orb.py`, `island_notifications.py`, `start_kiraht.bat` — `6852fd4`, `fe76a66`):**
+   - Replaced cross-thread `root.after` with a thread-safe UI queue and edge-triggered `25ms` fallback poller so **1 single press** of `Alt + Space` opens instantly.
+   - Added smooth 4-frame eased morph animations, Active Link Safety Guard (`check_url_safety`), smart `start_kiraht.bat` launcher, and **`📐 Resize Island`** presets (`0.85× / 1.0× / 1.2× / 1.35×`).
+   - Added **`🔔 ISLAND`** Allowed Apps Picker with always-visible defaults, `Select All` / `Clear`, and custom app add.
+   - Isolated Tk GUI tests into clean subprocesses (**`33/33` tests exit `0`**).
+4. **FastAPI Lifespan Modernization (`web_server.py`, `.gitignore`):**
+   - Replaced deprecated `@app.on_event("startup")` with `@asynccontextmanager` `lifespan` handler that cleanly cancels background tasks on shutdown.
+   - Ignored local runtime files (`island_config.json`, `progress.txt`) in `.gitignore`.
+
+---
+
 ## ⚡ [v2.9.2] — 2026-12-29 (Intent-First Planner, Circle-to-Search Accuracy & Fluid Cloud / AI Mind Space)
 
 ### 📌 Summary (சுருக்கம்):
