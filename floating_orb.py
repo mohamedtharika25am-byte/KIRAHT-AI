@@ -265,6 +265,8 @@ class DynamicIslandApp:
 
     IDLE_WIDTH = 152
     IDLE_HEIGHT = 40
+    FLUID_WIDTH = 286
+    FLUID_HEIGHT = 44
     PEEK_WIDTH = 344
     PEEK_HEIGHT = 50
     CONTEXT_WIDTH = 428
@@ -286,8 +288,10 @@ class DynamicIslandApp:
 
         self.is_expanded = False
         self.has_reply = False
-        self.island_mode = "idle"  # idle | peek | context | bar
+        self.island_mode = "idle"  # idle | fluid | peek | context | bar
         self.active_event: Optional[Dict[str, Any]] = None
+        self._timer_end_ts: Optional[float] = None
+        self._timer_label: str = "Timer"
         self._peek_dismiss_after_id: Optional[str] = None
         self._seen_toast_ids: set = set()
         self._seen_reminder_keys: set = set()
@@ -309,6 +313,7 @@ class DynamicIslandApp:
         self.custom_y: int = 8
 
         self._build_idle_pill()
+        self._build_fluid_cloud()
         self._build_notification_peek()
         self._build_notification_context()
         self._build_command_bar()
@@ -401,6 +406,66 @@ class DynamicIslandApp:
         self.idle_canvas.bind("<Double-Button-1>", lambda _e: self._open_full_hud())
         self.idle_canvas.bind("<Button-3>", self._on_right_click)
 
+    def _build_fluid_cloud(self) -> None:
+        """ColorOS 17-inspired Fluid Cloud capsule: live timer or mini media controls + '>' swipe to normal."""
+        self.fluid_canvas = tk.Canvas(
+            self.root,
+            width=self.FLUID_WIDTH,
+            height=self.FLUID_HEIGHT,
+            bg=BG_DARK,
+            highlightthickness=0,
+            bd=0,
+        )
+        self.fluid_bg_photo = self._render_pill_bg(
+            self.FLUID_WIDTH, self.FLUID_HEIGHT, "#22d3ee", radius=self.FLUID_HEIGHT
+        )
+        self.fluid_bg_id = self.fluid_canvas.create_image(0, 0, image=self.fluid_bg_photo, anchor="nw")
+        self.fluid_inner = tk.Frame(self.fluid_canvas, bg="#090e1a", bd=0)
+        self.fluid_canvas.create_window(
+            14, 6, window=self.fluid_inner, anchor="nw",
+            width=self.FLUID_WIDTH - 28, height=self.FLUID_HEIGHT - 12
+        )
+
+        self.fluid_icon_lbl = tk.Label(
+            self.fluid_inner, text="🎵", bg="#090e1a", fg="#22d3ee", font=("Segoe UI", 11)
+        )
+        self.fluid_icon_lbl.pack(side="left", padx=(2, 4))
+
+        self.fluid_text_lbl = tk.Label(
+            self.fluid_inner, text="Media", bg="#090e1a", fg="#f8fafc",
+            font=("Segoe UI", 9, "bold"), anchor="w"
+        )
+        self.fluid_text_lbl.pack(side="left", fill="x", expand=True)
+
+        # Compact media control strip (shown when no timer or alongside timer stop)
+        self.fluid_media_frame = tk.Frame(self.fluid_inner, bg="#090e1a")
+        self.fluid_media_frame.pack(side="left", padx=(2, 2))
+        for sym, vk in (("⏮", 0xB1), ("⏯", 0xB3), ("⏭", 0xB0)):
+            tk.Button(
+                self.fluid_media_frame, text=sym, bg="#131e33", fg="#e2e8f0",
+                activebackground="#22d3ee", activeforeground="#041016",
+                relief="flat", bd=0, font=("Segoe UI", 9),
+                width=2, pady=1, cursor="hand2",
+                command=lambda code=vk: self._send_media_key(code)
+            ).pack(side="left", padx=1)
+
+        self.fluid_stop_timer_btn = tk.Button(
+            self.fluid_inner, text="■", bg="#4c0f24", fg="#fb7185",
+            activebackground="#be123c", activeforeground="#ffffff",
+            relief="flat", bd=0, font=("Segoe UI", 9, "bold"),
+            width=2, pady=1, cursor="hand2", command=self.stop_fluid_timer
+        )
+
+        # Right-edge '>' swipe button -> collapses cleanly back to Normal KIRAHT AI pill
+        tk.Button(
+            self.fluid_inner, text="›", bg="#111927", fg="#22d3ee",
+            activebackground="#1e293b", activeforeground="#ffffff",
+            relief="flat", bd=0, font=("Segoe UI", 12, "bold"),
+            width=2, pady=0, cursor="hand2", command=self.collapse_to_idle
+        ).pack(side="right", padx=(4, 0))
+
+        self.fluid_canvas.bind("<Button-3>", self._on_right_click)
+
     def _build_notification_peek(self) -> None:
         self.peek_canvas = tk.Canvas(
             self.root,
@@ -423,6 +488,16 @@ class DynamicIslandApp:
         )
         self.peek_msg_id = self.peek_canvas.create_text(
             44, 33, text="", fill="#94a3b8", anchor="w", font=("Segoe UI", -11)
+        )
+        # Right-edge '>' swipe button to dismiss peek back to normal pill
+        peek_swipe_btn = tk.Button(
+            self.peek_canvas, text="›", bg="#111927", fg="#22d3ee",
+            activebackground="#1e293b", activeforeground="#ffffff",
+            relief="flat", bd=0, font=("Segoe UI", 12, "bold"),
+            width=2, cursor="hand2", command=self.dismiss_island_event
+        )
+        self.peek_canvas.create_window(
+            self.PEEK_WIDTH - 16, self.PEEK_HEIGHT // 2, window=peek_swipe_btn, anchor="e"
         )
         self.peek_canvas.bind("<Button-1>", lambda _e: self._expand_active_event_context())
         self.peek_canvas.bind("<Button-3>", self._on_right_click)
@@ -612,6 +687,8 @@ class DynamicIslandApp:
         self.menu.add_command(label="⚡ Command Bar (Alt+Space)", command=lambda: self.set_expanded(not self.is_expanded))
         self.menu.add_command(label="🎯 Circle / Screen Search (Ctrl+Shift+C)", command=self._launch_circle_search)
         self.menu.add_command(label="🎙️ Voice Command (Alt+V)", command=self._start_voice_from_menu)
+        self.menu.add_command(label="🎵 Fluid Cloud (Media / Timer)", command=self.show_fluid_cloud)
+        self.menu.add_command(label="🧠 AI Mind Space (Memory)", command=self._peek_mind_space)
         self.menu.add_command(label="📊 Live RAM / CPU Peek", command=self._peek_system_health)
         self.menu.add_command(label="🔔 Test Notification Peek", command=self._peek_demo_notification)
         self.menu.add_command(label="🌐 Open Full Web HUD", command=self._open_full_hud)
@@ -731,9 +808,82 @@ class DynamicIslandApp:
 
     def _hide_all_island_views(self) -> None:
         self.idle_frame.pack_forget()
+        self.fluid_canvas.pack_forget()
         self.peek_canvas.pack_forget()
         self.ctx_canvas.pack_forget()
         self.drawer_outer.pack_forget()
+
+    def _send_media_key(self, vk: int) -> None:
+        if sys.platform != "win32" or not _user32:
+            return
+        try:
+            _user32.keybd_event(vk, 0, 0, 0)
+            time.sleep(0.03)
+            _user32.keybd_event(vk, 0, 2, 0)
+        except Exception:
+            pass
+
+    def start_fluid_timer(self, seconds: int, label: str = "Timer") -> None:
+        secs = max(1, int(seconds))
+        self._timer_end_ts = time.time() + secs
+        self._timer_label = (label or "Timer")[:14]
+        self.show_fluid_cloud()
+
+    def stop_fluid_timer(self) -> None:
+        self._timer_end_ts = None
+        self.collapse_to_idle()
+
+    def show_fluid_cloud(self) -> None:
+        """Switches Island into Fluid Cloud mode (live timer countdown or mini media bar) with '>' swipe back."""
+        self._cancel_peek_timer()
+        self.is_expanded = False
+        self.island_mode = "fluid"
+        self.fluid_media_frame.pack_forget()
+        self.fluid_stop_timer_btn.pack_forget()
+        if self._timer_end_ts and self._timer_end_ts > time.time():
+            rem = int(self._timer_end_ts - time.time())
+            mm, ss = divmod(rem, 60)
+            self.fluid_icon_lbl.config(text="⏱", fg="#fbbf24")
+            self.fluid_text_lbl.config(text=f"{mm:02d}:{ss:02d} {self._timer_label[:8]}")
+            self.fluid_stop_timer_btn.pack(side="left", padx=(2, 2))
+        else:
+            self.fluid_icon_lbl.config(text="🎵", fg="#22d3ee")
+            self.fluid_text_lbl.config(text="Media")
+            self.fluid_media_frame.pack(side="left", padx=(2, 2))
+
+        self._hide_all_island_views()
+        self.fluid_canvas.pack(fill="both", expand=True)
+        self._place_window(self.FLUID_WIDTH, self.FLUID_HEIGHT, self.FLUID_HEIGHT)
+
+    def collapse_to_idle(self) -> None:
+        """Swipes cleanly back to the normal compact KIRAHT AI pill."""
+        self._cancel_peek_timer()
+        self.is_expanded = False
+        self.active_event = None
+        self.island_mode = "idle"
+        self._hide_all_island_views()
+        self.idle_frame.pack(fill="both", expand=True)
+        self._place_window(self.IDLE_WIDTH, self.IDLE_HEIGHT, self.IDLE_HEIGHT)
+
+    def _peek_mind_space(self) -> None:
+        try:
+            from mind_space import list_mind_space
+            summary = list_mind_space(limit=6)
+        except Exception as exc:
+            summary = f"Mind Space unavailable: {exc}"
+        ev = {
+            "id": int(time.time()),
+            "kind": "mind_space",
+            "app": "AI Mind Space",
+            "sender": "Continuous Memory",
+            "message": f"{summary}\n\nTip: Type 'remember ...' in the command bar to save facts/events.",
+            "icon": "🧠",
+            "color": "#a855f7",
+            "can_reply": False,
+        }
+        if self.is_expanded:
+            self.set_expanded(False)
+        self.show_island_event(ev, auto_expand_context=True)
 
     def show_island_event(self, event: Dict[str, Any], auto_expand_context: bool = False) -> None:
         """Displays a phone-style Dynamic Island notification/alert/reminder peek."""
@@ -980,6 +1130,25 @@ class DynamicIslandApp:
             self.idle_canvas.itemconfig(self.ring_arc, start=self.pulse_phase, outline="#22d3ee" if self.state_mode == "idle" else col)
             if getattr(self, "status_dot", None):
                 self.idle_canvas.itemconfig(self.status_dot, fill=col)
+            # Live Fluid Cloud countdown tick
+            if self._timer_end_ts is not None:
+                rem = int(self._timer_end_ts - time.time())
+                if rem <= 0:
+                    label = self._timer_label
+                    self._timer_end_ts = None
+                    self.show_island_event({
+                        "id": int(time.time()),
+                        "kind": "reminder",
+                        "app": "Timer",
+                        "sender": f"{label} Done!",
+                        "message": "Your countdown timer has finished.",
+                        "icon": "⏰",
+                        "color": "#fbbf24",
+                        "can_reply": False,
+                    }, False)
+                elif self.island_mode == "fluid":
+                    mm, ss = divmod(rem, 60)
+                    self.fluid_text_lbl.config(text=f"{mm:02d}:{ss:02d} {self._timer_label[:8]}")
         except Exception:
             pass
         self.root.after(45, self._animate_loop)
@@ -1310,6 +1479,14 @@ class DynamicIslandApp:
                             self.root.after(0, self._launch_circle_search)
                         elif cmd_raw == "VOICE":
                             self.root.after(0, self._toggle_voice_hotkey)
+                        elif cmd_raw == "FLUID":
+                            self.root.after(0, self.show_fluid_cloud)
+                        elif cmd_raw.startswith("TIMER "):
+                            parts = raw.split(None, 2)
+                            if len(parts) >= 2 and parts[1].isdigit():
+                                secs = int(parts[1])
+                                lbl = parts[2] if len(parts) > 2 else "Timer"
+                                self.root.after(0, lambda s=secs, l=lbl: self.start_fluid_timer(s, l))
                         elif cmd_raw.startswith("HIGHLIGHT "):
                             parts = raw.split(None, 3)
                             if len(parts) >= 3:

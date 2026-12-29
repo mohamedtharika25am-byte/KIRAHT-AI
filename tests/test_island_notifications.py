@@ -90,6 +90,53 @@ class TestIslandNotifications(unittest.TestCase):
             self.assertEqual(app.island_mode, "idle")
             app.shutdown()
 
+    def test_fluid_cloud_media_timer_and_swipe_to_normal(self):
+        with patch.object(floating_orb.DynamicIslandApp, "_start_ipc_server", return_value=None), \
+             patch.object(floating_orb.DynamicIslandApp, "_start_hotkey_listener", return_value=None), \
+             patch.object(floating_orb.DynamicIslandApp, "_start_island_monitor", return_value=None):
+            app = floating_orb.DynamicIslandApp(start_expanded=False)
+            app.show_fluid_cloud()
+            self.assertEqual(app.island_mode, "fluid")
+            app.collapse_to_idle()
+            self.assertEqual(app.island_mode, "idle")
+
+            app.start_fluid_timer(125, "Focus")
+            self.assertEqual(app.island_mode, "fluid")
+            self.assertIn("02:0", app.fluid_text_lbl.cget("text"))
+            app.stop_fluid_timer()
+            self.assertEqual(app.island_mode, "idle")
+            app.shutdown()
+
+    def test_ai_mind_space_remember_recall_forget(self):
+        import mind_space
+        with tempfile.TemporaryDirectory() as td:
+            mfile = os.path.join(td, "memory.json")
+            with open(mfile, "w", encoding="utf-8") as f:
+                json.dump({"user_name": "Test"}, f)
+
+            ok1, cat1, _, msg1 = mind_space.handle_mind_space_intent("remember that my viva is on May 12", path=mfile)
+            self.assertTrue(ok1)
+            self.assertEqual(cat1, "mind_space")
+            self.assertIn("Event", msg1)
+
+            ok2, _, _, msg2 = mind_space.handle_mind_space_intent("remember my bike number is TN 38 AB 1234", path=mfile)
+            self.assertTrue(ok2)
+            self.assertIn("Fact", msg2)
+
+            ok_l, _, _, msg_l = mind_space.handle_mind_space_intent("what do you remember", path=mfile)
+            self.assertTrue(ok_l)
+            self.assertIn("viva", msg_l)
+            self.assertIn("TN 38 AB 1234", msg_l)
+
+            with open(mfile, encoding="utf-8") as rf:
+                mem = json.load(rf)
+            prompt_block = mind_space.format_mind_space_for_prompt(mem)
+            self.assertIn("AI Mind Space", prompt_block)
+
+            ok_f, _, _, msg_f = mind_space.handle_mind_space_intent("forget bike", path=mfile)
+            self.assertTrue(ok_f)
+            self.assertIn("Removed", msg_f)
+
 
 if __name__ == "__main__":
     unittest.main()

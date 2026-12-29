@@ -254,6 +254,8 @@ def build_system_prompt(memory: dict) -> str:
     notes = memory.get("custom_notes", [])
     notes_str = "\n".join(f"- {n}" for n in notes)
     current_dt = datetime.datetime.now().strftime("%A, %d %B %Y %I:%M:%S %p")
+    from mind_space import format_mind_space_for_prompt
+    mind_space_block = format_mind_space_for_prompt(memory)
 
     return (
         f"You are KIRAHT AI, an elite personal AI assistant. Your persona is {persona}.\n"
@@ -266,7 +268,8 @@ def build_system_prompt(memory: dict) -> str:
         f"- College & Education: {edu_str}\n"
         f"- Location: {profile.get('location', 'Coimbatore, Tamil Nadu, India')}\n"
         f"- Key Projects: {proj_str}\n"
-        f"- Technical Interests: {', '.join(profile.get('technical_interests', []))}\n\n"
+        f"- Technical Interests: {', '.join(profile.get('technical_interests', []))}\n"
+        f"{mind_space_block}\n"
         f"Identity Directives:\n"
         f"- When asked 'Who am I?', 'Tell me about myself', 'En profile enna', or asked to refer to memory.json/memory, you ALREADY HAVE his full profile above! Summarize his name, college, degree, projects, and goals proudly, respectfully, and accurately.\n"
         f"- When asked 'Who created you?' or 'Who is your boss?', reply: '{user_name} ({call_me}) is my creator and boss.'\n\n"
@@ -2089,6 +2092,12 @@ def check_deterministic_intent(user_text: str, call_me: str = "Sir") -> Tuple[bo
     is_keo, keo_cat, keo_tool, keo_res = handle_keo_intent(cleaned, call_me)
     if is_keo:
         return True, keo_cat, keo_tool, keo_res
+
+    # 8.9 AI Mind Space (Continuous Memory: remember / recall / forget)
+    from mind_space import handle_mind_space_intent
+    is_ms, ms_cat, ms_tool, ms_res = handle_mind_space_intent(cleaned, call_me)
+    if is_ms:
+        return True, ms_cat, ms_tool, ms_res
 
     # 9. Existing System & Laptop Operations (Tools Engine)
     from tools import execute_system_command
