@@ -3,6 +3,29 @@ All notable changes, version upgrades, bug fixes, UI overhauls, and architectura
 
 Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), adhering to Semantic Versioning (`vMAJOR.MINOR.PATCH`).
 
+## ⚡ [v2.9.2] — 2026-12-29 (Intent-First Planner, Circle-to-Search Accuracy & Fluid Cloud / AI Mind Space)
+
+### 📌 Summary (சுருக்கம்):
+Major reliability, accuracy, and ColorOS 17-inspired UX pass:
+1. **Intent-First Planner & Honest WhatsApp Chat Read (`intent_planner.py`, `core.py`, `tools.py`, `system_tools.py` — `d65566e`):**
+   - Tightened greedy `copy` regex (`is_reference_copy_request`) so `"copy the message from cd group"` never copies the prompt string literally.
+   - Added `classify_user_intent()` pre-router supporting `read_app_message`, `open_in_browser`, `generate_and_open`, `copy_literal`, `launch_app`, `mind_space`, and `direct_answer`.
+   - Added `open_whatsapp_chat_and_copy_latest()` to open the requested chat and copy the real latest message via Screen Vision (with honest offline fallback).
+   - Fixed trailing app-name stripping (`"read message from mom on whatsapp"` → `app="whatsapp"`, `target="mom"`).
+2. **Browser Target Precision (`tools.py` — `0727687`):**
+   - Expanded `# 22.2` to match `in` / `on` / `using` / `with` / `via` so `"open Instagram on Chrome"` opens directly in Google Chrome rather than Brave search.
+3. **ColorOS 17 Fluid Cloud, `›` Swipe & AI Mind Space (`mind_space.py`, `floating_orb.py`, `core.py` — `26f5092`, `5638183`):**
+   - Added mini **Fluid Cloud (`286×44`)** with live countdown timer and Windows media controls (`⏮ ⏯ ⏭`) plus right-edge **`›`** swipe button to return to the normal `KIRAHT AI` pill (on both Fluid Cloud and Notification Peek).
+   - Added **AI Mind Space** (`learned_facts` / `personal_events` in `memory.json`) with `remember`, `what do you remember`, and `forget` intents plus automatic prompt recall.
+   - Fixed clipped mic/target emoji icons in the Dynamic Island command bar and added a vertical scrollbar to the reply well.
+4. **Circle-to-Search Accuracy, Scroll & OCR (`circle_search.py`, `screen_brain.py`):**
+   - Added `should_send_full_context()` so code/error/OCR/translate/explain queries analyze **strictly** the cropped region (Image 1) instead of hallucinating lines outside the circle from Image 2.
+   - Fixed clipped mic button, widened popup (`560px`), added vertical scrollbar (`height=8`), added **`📄 OCR Text`** button, and stripped raw markdown backticks/bold markers cleanly.
+5. **Regression Tests (`tests/test_intent_router.py`, `tests/test_island_notifications.py`):**
+   - Expanded automated test coverage to **32 tests** covering Intent-First routing, trailing app stripping, Circle-to-Search strict crop gating, Fluid Cloud, AI Mind Space, and offline honesty.
+
+---
+
 ## ⚡ [v2.9.1] — 2026-12-28 (Dynamic Island Notifications, Inline Reply, Task Manager Alerts & Chat Alignment)
 
 ### 📌 Summary (சுருக்கம்):

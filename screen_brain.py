@@ -338,6 +338,27 @@ def reason_over_screen(
     }
 
 
+def should_send_full_context(user_prompt: str) -> bool:
+    """
+    Google Circle-to-Search behavior:
+    - Code / text / OCR / error / math / explain queries analyze ONLY the exact cropped
+      region (Image 1) so text outside the selection NEVER leaks in as hallucination.
+    - Identity/photo/product queries may include Image 2 as secondary disambiguation.
+    """
+    low = (user_prompt or "").strip().lower()
+    if not low:
+        return True
+    strict_crop_markers = (
+        "explain the code", "explain this code", "explain code", "debug", "fix this",
+        "read this", "read text", "ocr", "copy text", "extract text", "transcribe",
+        "translate", "what does this say", "solve", "calculate", "equation", "formula",
+        "syntax", "error", "meaning", "define", "summarize", "explain this", "what is this code",
+    )
+    if any(m in low for m in strict_crop_markers):
+        return False
+    return True
+
+
 def reason_over_screen_region(
     crop_png_bytes: bytes,
     context_png_bytes: bytes = b"",
@@ -346,8 +367,9 @@ def reason_over_screen_region(
 ) -> Dict[str, Any]:
     """
     Circle-to-Search Multimodal Vision:
-    Analyzes a tightly cropped region circled by the user together with full-screen
-    context (topics, headings, captions) to identify people, errors, products, or text.
+    Analyzes the exact cropped region circled by the user. Includes surrounding
+    full-screen context ONLY for identity/product disambiguation (never leaking
+    adjacent code lines or unrelated text when the user asks to explain a crop).
     """
     from core import get_gemini_client, _resolve_gemini_model, is_online
 
@@ -355,8 +377,9 @@ def reason_over_screen_region(
         return {"status": "error", "reply": f"{call_me}, no circled image region provided."}
 
     prompt = (user_prompt or "").strip() or (
-        "Identify who or what is inside the circled region (Image 1), using Image 2 for surrounding page/topic context."
+        "Identify who or what is inside the circled region (Image 1)."
     )
+    use_context = bool(context_png_bytes) and should_send_full_context(prompt)
 
     client, _ = get_gemini_client()
     online = is_online()
@@ -365,16 +388,28 @@ def reason_over_screen_region(
         try:
             from google.genai import types
             parts = [types.Part.from_bytes(data=crop_png_bytes, mime_type="image/png")]
-            if context_png_bytes:
+            if use_context:
                 parts.append(types.Part.from_bytes(data=context_png_bytes, mime_type="image/png"))
 
-            full_prompt = (
-                f"Address the user as '{call_me}'.\n"
-                "Image 1 is the EXACT closeup region the user circled on their screen.\n"
-                + ("Image 2 is the full screen around it (article title, video caption, topic context).\n" if context_png_bytes else "")
-                + f"User Question: {prompt}\n"
-                "Give a direct, sharp answer in 1-4 concise sentences or bullet points identifying the person, object, error, or concept."
-            )
+            if use_context:
+                full_prompt = (
+                    f"Address the user as '{call_me}'.\n"
+                    "Image 1 is the EXACT closeup region the user circled.\n"
+                    "Image 2 is surrounding screen context ONLY for disambiguating names/titles.\n"
+                    "STRICT RULE: Describe and answer ONLY about what is actually visible inside Image 1. "
+                    "Do NOT claim lines, words, or objects from Image 2 are inside Image 1.\n"
+                    f"User Question: {prompt}\n"
+                    "Give a sharp, accurate answer in 1-4 concise plain-text lines (no markdown backticks)."
+                )
+            else:
+                full_prompt = (
+                    f"Address the user as '{call_me}'.\n"
+                    "Look ONLY at what is strictly visible inside this cropped image.\n"
+                    "STRICT RULE: Do NOT guess or invent lines, variables, or features that are cut off or not shown.\n"
+                    "If part of a line is cut off on the edge, describe only the visible portion factually.\n"
+                    f"User Question: {prompt}\n"
+                    "Give a clear, accurate plain-text explanation in 2-5 short sentences or bullet points (no markdown backticks)."
+                )
             parts.append(full_prompt)
 
             for model_name in (_resolve_gemini_model(), "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash"):

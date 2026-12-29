@@ -95,6 +95,38 @@ class TestIntentFirstRouter(unittest.TestCase):
         for call in mock_clip.call_args_list:
             self.assertNotIn("the message from", str(call))
 
+    def test_trailing_app_stripped_in_read_message(self):
+        plan = intent_planner.classify_user_intent("read message from mom on whatsapp")
+        self.assertEqual(plan.intent, "read_app_message")
+        self.assertEqual(plan.app, "whatsapp")
+        self.assertEqual(plan.target.lower(), "mom")
+
+        plan_ig = intent_planner.classify_user_intent("check latest msg from sanju in instagram")
+        self.assertEqual(plan_ig.intent, "read_app_message")
+        self.assertEqual(plan_ig.app, "instagram")
+        self.assertEqual(plan_ig.target.lower(), "sanju")
+
+    def test_circle_search_strict_crop_gating_and_plain_reply(self):
+        import circle_search
+        import screen_brain
+
+        # Code/text/error/OCR/translate must NOT leak full-screen Image 2 context
+        self.assertFalse(screen_brain.should_send_full_context("explain the code"))
+        self.assertFalse(screen_brain.should_send_full_context("debug this error"))
+        self.assertFalse(screen_brain.should_send_full_context("ocr text"))
+        self.assertFalse(screen_brain.should_send_full_context("translate this"))
+
+        # Identity/product/blank default may use surrounding context for disambiguation
+        self.assertTrue(screen_brain.should_send_full_context("who is this person?"))
+        self.assertTrue(screen_brain.should_send_full_context("identify this logo"))
+        self.assertTrue(screen_brain.should_send_full_context(""))
+
+        # Plain-text formatter removes stray markdown markers inside Circle Search popup
+        self.assertEqual(
+            circle_search.clean_plain_reply("Sir, this uses **Tkinter** `Canvas`."),
+            "Sir, this uses Tkinter Canvas.",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

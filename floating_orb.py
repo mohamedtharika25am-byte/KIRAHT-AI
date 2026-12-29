@@ -669,15 +669,19 @@ class DynamicIslandApp:
             width=3, pady=4, cursor="hand2", command=lambda: self.set_expanded(False)
         ).pack(side="left")
 
-        # Recessed modern reply well (hidden until a reply arrives)
+        # Recessed modern scrollable reply well (hidden until a reply arrives)
         self.reply_box = tk.Frame(self.drawer_frame, bg="#1e293b", padx=1, pady=1)
+        reply_scroll = tk.Scrollbar(self.reply_box, orient="vertical", bg=BG_CARD, troughcolor=BG_REPLY, relief="flat")
         self.reply_text_widget = tk.Text(
             self.reply_box, bg=BG_REPLY, fg=TEXT_PRIMARY, wrap="word",
-            relief="flat", bd=6, font=("Segoe UI", 9), height=6
+            relief="flat", bd=6, font=("Segoe UI", 9), height=6,
+            yscrollcommand=reply_scroll.set
         )
+        reply_scroll.config(command=self.reply_text_widget.yview)
         self.reply_text_widget.tag_configure("q_tag", foreground="#38bdf8", font=("Segoe UI", 9, "bold"))
         self.reply_text_widget.tag_configure("a_tag", foreground=TEXT_PRIMARY, font=("Segoe UI", 9))
-        self.reply_text_widget.pack(fill="both", expand=True)
+        self.reply_text_widget.pack(side="left", fill="both", expand=True)
+        reply_scroll.pack(side="right", fill="y")
 
     def _build_context_menu(self) -> None:
         self.menu = tk.Menu(

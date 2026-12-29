@@ -74,10 +74,18 @@ def classify_user_intent(user_text: str) -> IntentPlan:
             if not app_val:
                 app_val = "whatsapp" if "whatsapp" in low else ("instagram" if "instagram" in low else "whatsapp")
             tgt = (m.group("target") or "").strip()
-            # Keep "group" if part of name like "cd group"
+            # Keep "group" if part of name like "cd group", but strip trailing "on/in whatsapp"
             full_after = re.search(r"\b(?:from|in|of)\s+(.+)$", raw, re.IGNORECASE)
             if full_after:
                 tgt = full_after.group(1).strip().strip(".").strip()
+            trail_app = re.search(
+                r"\s+(?:on|in)\s+(whatsapp|instagram|telegram|discord|mail|gmail|outlook)$",
+                tgt,
+                re.IGNORECASE,
+            )
+            if trail_app:
+                app_val = trail_app.group(1).lower()
+                tgt = tgt[:trail_app.start()].strip()
             if tgt:
                 return IntentPlan(
                     intent="read_app_message",

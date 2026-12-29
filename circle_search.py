@@ -152,6 +152,16 @@ def build_web_search_query(user_query: str, valid_answer: str) -> str:
     return ""
 
 
+def clean_plain_reply(text: str) -> str:
+    """Strips raw inline markdown backticks/bold markers for clean display in Circle Search."""
+    s = (text or "").strip()
+    if not s:
+        return s
+    s = s.replace("**", "")
+    s = s.replace("`", "")
+    return s.strip()
+
+
 def save_crop_png_to_file(crop_png: bytes, dest_dir: Optional[str] = None) -> str:
     """Saves cropped PNG bytes cleanly under ~/Pictures/Screenshots and returns the saved path."""
     if not crop_png:
@@ -335,9 +345,9 @@ class CircleSearchOverlay:
         self._show_question_bubble(x1, y1, x2, y2)
 
     def _show_question_bubble(self, x1: int, y1: int, x2: int, y2: int) -> None:
-        bw = 460
+        bw = min(560, max(480, self.sw - 40))
         bx = max(16, min((x1 + x2) // 2 - bw // 2, self.sw - bw - 16))
-        by = y2 + 14 if (y2 + 200) < self.sh else max(62, y1 - 190)
+        by = y2 + 14 if (y2 + 270) < self.sh else max(62, y1 - 260)
 
         frame = tk.Frame(self.canvas, bg=BORDER_CYAN, bd=0)
         inner = tk.Frame(frame, bg=BG_DARK, padx=10, pady=8)
@@ -349,7 +359,7 @@ class CircleSearchOverlay:
 
         self.q_var = tk.StringVar()
         self.q_entry = tk.Entry(
-            row, textvariable=self.q_var, width=32,
+            row, textvariable=self.q_var,
             bg=BG_CARD, fg="#ffffff", insertbackground=BORDER_CYAN,
             relief="flat", bd=6, font=("Segoe UI", -13)
         )
@@ -360,55 +370,70 @@ class CircleSearchOverlay:
             row, text="✨ Identify", bg="#1f1447", fg="#e9d5ff",
             activebackground="#342270", activeforeground="#ffffff",
             relief="flat", bd=0, font=("Segoe UI", -12, "bold"),
-            padx=10, pady=6, cursor="hand2",
-            command=lambda: self._run_query("Identify who or what is inside the circled region using surrounding context.")
+            padx=10, pady=5, cursor="hand2",
+            command=lambda: self._run_query("Identify who or what is inside the circled region.")
         ).pack(side="left", padx=(6, 4))
 
         self.mic_btn = tk.Button(
-            row, text="🎙️", bg="#0f2854", fg="#ffffff",
+            row, text="🎙", bg="#0f2854", fg="#ffffff",
             activebackground="#7a1639", relief="flat", bd=0,
-            font=("Segoe UI", -13), width=3, pady=5, cursor="hand2",
+            font=("Segoe UI Emoji", -15), width=3, pady=3, cursor="hand2",
             command=self._toggle_voice
         )
         self.mic_btn.pack(side="left", padx=(0, 4))
 
         tk.Button(
             row, text="➔", bg=BORDER_CYAN, fg="#040814",
-            relief="flat", bd=0, font=("Segoe UI", -13, "bold"),
-            width=3, pady=5, cursor="hand2", command=self._run_query
+            relief="flat", bd=0, font=("Segoe UI", -14, "bold"),
+            width=3, pady=3, cursor="hand2", command=self._run_query
         ).pack(side="left", padx=(0, 4))
 
         tk.Button(
             row, text="✕", bg="#14223d", fg="#94a3b8",
-            relief="flat", bd=0, font=("Segoe UI", -12, "bold"),
-            width=3, pady=6, cursor="hand2", command=self.close
+            relief="flat", bd=0, font=("Segoe UI", -13, "bold"),
+            width=3, pady=4, cursor="hand2", command=self.close
         ).pack(side="left")
 
-        # Reply section
+        # Scrollable reply section (never cuts off long explanations)
         self.reply_wrap = tk.Frame(inner, bg=BG_REPLY, padx=8, pady=6)
+        text_row = tk.Frame(self.reply_wrap, bg=BG_REPLY)
+        text_row.pack(fill="both", expand=True)
+
+        scroll = tk.Scrollbar(text_row, orient="vertical", bg=BG_CARD, troughcolor=BG_REPLY, relief="flat")
         self.reply_text = tk.Text(
-            self.reply_wrap, bg=BG_REPLY, fg=TEXT_PRIMARY, wrap="word",
-            relief="flat", bd=0, font=("Segoe UI", -13), width=52, height=5
+            text_row, bg=BG_REPLY, fg=TEXT_PRIMARY, wrap="word",
+            relief="flat", bd=0, font=("Segoe UI", -13), height=8,
+            yscrollcommand=scroll.set
         )
-        self.reply_text.pack(fill="both", expand=True)
+        scroll.config(command=self.reply_text.yview)
+        self.reply_text.tag_configure("q_tag", foreground="#38bdf8", font=("Segoe UI", -12, "bold"))
+        self.reply_text.tag_configure("a_tag", foreground=TEXT_PRIMARY, font=("Segoe UI", -13))
+        self.reply_text.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
 
         tools_row = tk.Frame(self.reply_wrap, bg=BG_REPLY)
-        tools_row.pack(fill="x", pady=(4, 0))
+        tools_row.pack(fill="x", pady=(6, 0))
         tk.Button(
             tools_row, text="🌐 Web Search", bg=BG_CARD, fg=BORDER_CYAN,
             relief="flat", bd=0, font=("Segoe UI", -11, "bold"),
             padx=8, pady=3, cursor="hand2", command=self._open_web_search
-        ).pack(side="left", padx=(0, 6))
+        ).pack(side="left", padx=(0, 5))
+        tk.Button(
+            tools_row, text="📄 OCR Text", bg=BG_CARD, fg="#a5b4fc",
+            relief="flat", bd=0, font=("Segoe UI", -11, "bold"),
+            padx=8, pady=3, cursor="hand2",
+            command=lambda: self._run_query("Extract and transcribe ONLY the exact verbatim text inside the cropped image. No commentary.")
+        ).pack(side="left", padx=(0, 5))
         tk.Button(
             tools_row, text="💾 Save", bg=BG_CARD, fg="#34d399",
             relief="flat", bd=0, font=("Segoe UI", -11, "bold"),
             padx=8, pady=3, cursor="hand2", command=self._save_crop
-        ).pack(side="left", padx=(0, 6))
+        ).pack(side="left", padx=(0, 5))
         tk.Button(
             tools_row, text="📋 Copy", bg=BG_CARD, fg="#cbd5e1",
             relief="flat", bd=0, font=("Segoe UI", -11, "bold"),
             padx=8, pady=3, cursor="hand2", command=self._copy_reply
-        ).pack(side="left", padx=(0, 6))
+        ).pack(side="left", padx=(0, 5))
         tk.Button(
             tools_row, text="🎯 New Circle", bg=BG_CARD, fg="#e9d5ff",
             relief="flat", bd=0, font=("Segoe UI", -11, "bold"),
@@ -425,8 +450,9 @@ class CircleSearchOverlay:
         self.reply_text.config(state="normal")
         self.reply_text.delete("1.0", "end")
         if self.last_question:
-            self.reply_text.insert("end", f"You: {self.last_question}\n")
-        self.reply_text.insert("end", text)
+            self.reply_text.insert("end", f"You: {self.last_question}\n", ("q_tag",))
+        self.reply_text.insert("end", clean_plain_reply(text), ("a_tag",))
+        self.reply_text.see("1.0")
         self.reply_text.config(state="disabled")
 
     def _run_query(self, override_prompt: Optional[str] = None) -> None:
