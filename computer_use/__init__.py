@@ -5,6 +5,7 @@ double-Esc kill switch, secret redaction, message-send safety policy,
 and unified assistant state bus (with KIRAHT branding throughout).
 """
 
+from .actions import DesktopActions, SITE_SEARCH_URLS, build_site_search_url
 from .executor import ActionExecutor, ActionResult, is_rust_backend_available
 from .killswitch import KillSwitch
 from .languages import (
@@ -43,10 +44,12 @@ __all__ = [
     "AssistantState",
     "CONFIG_PATH",
     "Decision",
+    "DesktopActions",
     "KillSwitch",
     "LANGUAGES",
     "OUR_TAG",
     "SECRET_FIELD_NAME",
+    "SITE_SEARCH_URLS",
     "SafetyGate",
     "SafetyPolicy",
     "ScreenObservation",
@@ -54,6 +57,7 @@ __all__ = [
     "StateSnapshot",
     "UserInputMonitor",
     "WindowsInputBackend",
+    "build_site_search_url",
     "filter_safe_elements",
     "find_element",
     "frame_digest",
