@@ -6557,6 +6557,9 @@
     // Initialize Tactical Welcome Hero
     initWelcomeHero();
 
+    // Initialize Phase 4 Computer-Use State Pill & Msg Confirm Toggle
+    initComputerUseHud();
+
     // Auto-shutdown beacon when browser window / tab is closed
     window.addEventListener('pagehide', function () {
       try {
@@ -6566,4 +6569,79 @@
       } catch (e) {}
     });
   });
+
+  function applyComputerUseState(stateName, detailText) {
+    const pill = document.getElementById('cu-state-pill');
+    const label = document.getElementById('cu-state-text');
+    if (!pill || !label) return;
+    const raw = String(stateName || 'IDLE').toUpperCase();
+    const allowed = ['IDLE', 'LISTENING', 'THINKING', 'ACTING', 'VERIFYING', 'COMPLETED', 'FAILED'];
+    const st = allowed.indexOf(raw) >= 0 ? raw : 'IDLE';
+    allowed.forEach(function (k) {
+      pill.classList.remove('cu-state-' + k.toLowerCase());
+    });
+    pill.classList.add('cu-state-' + st.toLowerCase());
+    label.textContent = st;
+    if (detailText) {
+      pill.title = st + ': ' + detailText;
+    } else {
+      pill.title = 'KIRAHT state: ' + st;
+    }
+  }
+
+  function applyConfirmSendToggle(enabled) {
+    const btn = document.getElementById('cu-confirm-send-toggle');
+    if (!btn) return;
+    const on = Boolean(enabled);
+    btn.classList.toggle('is-on', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.textContent = on ? 'ON' : 'OFF';
+  }
+
+  function initComputerUseHud() {
+    const btn = document.getElementById('cu-confirm-send-toggle');
+    let currentConfirm = true;
+
+    async function refreshConfig() {
+      try {
+        const res = await fetch('/api/computer-use/config');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data && data.status === 'success') {
+          currentConfirm = Boolean(data.confirm_send_messages);
+          applyConfirmSendToggle(currentConfirm);
+          if (data.state && data.state.state) {
+            applyComputerUseState(data.state.state, data.state.detail || '');
+          }
+        }
+      } catch (e) {}
+    }
+
+    if (btn) {
+      btn.addEventListener('click', async function () {
+        const nextVal = !currentConfirm;
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/computer-use/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ confirm_send_messages: nextVal }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data && data.status === 'success') {
+              currentConfirm = Boolean(data.confirm_send_messages);
+              applyConfirmSendToggle(currentConfirm);
+            }
+          }
+        } catch (e) {} finally {
+          btn.disabled = false;
+        }
+      });
+    }
+
+    window.setKirahtActionState = applyComputerUseState;
+    refreshConfig();
+    setInterval(refreshConfig, 2500);
+  }
 })();

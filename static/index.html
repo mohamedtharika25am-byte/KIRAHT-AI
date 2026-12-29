@@ -61,6 +61,10 @@
           <span class="status-icon">🛡️</span>
           <span class="status-label" id="security-mode-text">WRITE MODE</span>
         </div>
+        <div class="status-pill cu-state-pill cu-state-idle" id="cu-state-pill" title="Live KIRAHT Assistant Execution State">
+          <span class="status-dot" id="cu-state-dot"></span>
+          <span class="status-label" id="cu-state-text">IDLE</span>
+        </div>
 
         <!-- Sidebar Quick Toggles for Half-Screen / Responsive Flexibility -->
         <div class="hud-sidebar-toggles">
@@ -429,6 +433,10 @@
             <div class="telem-stat-row">
               <span class="stat-name">Search</span>
               <span class="stat-value text-green" id="core-search-status"><span class="telem-dot-mini green-pulse"></span> READY</span>
+            </div>
+            <div class="telem-stat-row cu-toggle-row" title="Ask confirmation before sending messages">
+              <span class="stat-name">Msg Confirm</span>
+              <button type="button" class="cu-toggle-btn is-on" id="cu-confirm-send-toggle" aria-pressed="true">ON</button>
             </div>
           </div>
 
