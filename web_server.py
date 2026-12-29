@@ -491,8 +491,8 @@ async def handle_quick_action(req: QuickActionRequest):
         activity_action = "Open Chrome"
 
     elif action in ("open_antigravity", "antigravity"):
-        from tools import launch_application
-        _, res_text = launch_application("antigravity", call_me=call_me)
+        from tools import launch_desktop_app
+        _, res_text = launch_desktop_app("antigravity", call_me=call_me)
         activity_action = "Open Antigravity IDE"
         meta_info["source_label"] = "APP: ANTIGRAVITY"
 

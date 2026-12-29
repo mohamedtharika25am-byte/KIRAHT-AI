@@ -387,7 +387,7 @@ class DynamicIslandApp:
         self.pill_bg_photo = self._render_pill_bg(
             self.IDLE_WIDTH, self.IDLE_HEIGHT, "#22d3ee", radius=self.IDLE_HEIGHT
         )
-        self.idle_canvas.create_image(0, 0, image=self.pill_bg_photo, anchor="nw")
+        self.idle_bg_id = self.idle_canvas.create_image(0, 0, image=self.pill_bg_photo, anchor="nw")
 
         self.ring_oval = self.idle_canvas.create_oval(
             8, 6, 34, 32, outline="#1e3a5f", width=2, fill="#050911"
@@ -772,7 +772,7 @@ class DynamicIslandApp:
         try:
             self.pill_bg_photo = self._render_pill_bg(self.IDLE_WIDTH, self.IDLE_HEIGHT, "#22d3ee", radius=self.IDLE_HEIGHT)
             self.idle_canvas.config(width=self.IDLE_WIDTH, height=self.IDLE_HEIGHT)
-            self.idle_canvas.itemconfig(1, image=self.pill_bg_photo)
+            self.idle_canvas.itemconfig(self.idle_bg_id, image=self.pill_bg_photo)
             self.idle_canvas.coords(self.status_dot, self.IDLE_WIDTH - 22, self.IDLE_HEIGHT // 2 - 4, self.IDLE_WIDTH - 14, self.IDLE_HEIGHT // 2 + 4)
 
             self.fluid_bg_photo = self._render_pill_bg(self.FLUID_WIDTH, self.FLUID_HEIGHT, "#22d3ee", radius=self.FLUID_HEIGHT)

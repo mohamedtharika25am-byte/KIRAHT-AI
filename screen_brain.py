@@ -193,10 +193,14 @@ def _try_ollama_vision(
     vision_markers = ("vl", "vision", "llava", "moondream", "minicpm", "bakllava", "gemma3")
     installed: List[str] = []
     try:
-        from core import get_ollama_client, is_ollama_connected
+        import ollama
+        from core import is_ollama_connected
         if not is_ollama_connected():
             return None, installed
-        client, _, _ = get_ollama_client()
+        host = os.getenv("OLLAMA_HOST", "http://localhost:11434").strip().rstrip("/") or "http://localhost:11434"
+        if not host.startswith(("http://", "https://")):
+            host = f"http://{host}"
+        client = ollama.Client(host=host)
         listing = client.list()
         raw_models = getattr(listing, "models", None) or (listing.get("models", []) if isinstance(listing, dict) else [])
         for item in raw_models:
