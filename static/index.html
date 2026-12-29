@@ -93,6 +93,9 @@
           <button id="btn-mindspace-modal" class="hud-nav-toggle-btn" title="Open AI Mind Space (Learned Facts & Events)">
             🧠 MEMORY
           </button>
+          <button id="btn-island-apps-modal" class="hud-nav-toggle-btn" title="Customize Dynamic Island Notification Apps">
+            🔔 ISLAND
+          </button>
           <button id="btn-shortcuts-modal" class="hud-nav-toggle-btn" title="Tactical Keyboard Shortcuts (F1)">
             ⌨️ KEYS
           </button>
@@ -977,6 +980,28 @@
         </div>
         <div class="notes-list-wrap" id="mindspace-modal-list">
           <div class="notes-empty-state">Loading saved memories...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Custom Dynamic Island Allowed Apps Picker Modal -->
+  <div class="hud-modal-backdrop" id="island-apps-modal" style="display: none;">
+    <div class="hud-modal-card tactical-frame notes-modal-card" style="max-width:480px;">
+      <div class="hud-modal-header">
+        <div class="hud-modal-title">
+          <span class="modal-icon">🔔</span>
+          <span>DYNAMIC ISLAND — ALLOWED APPS</span>
+        </div>
+        <button class="hud-modal-close" id="btn-close-island-apps" title="Close (Esc)">✖</button>
+      </div>
+      <div class="hud-modal-body">
+        <div style="font-size:11.5px; color:var(--text-muted); margin-bottom:10px;">
+          Select which apps can pop notifications on your KIRAHT AI Dynamic Island:
+        </div>
+        <div id="island-apps-grid" style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px;"></div>
+        <div style="display:flex; justify-content:flex-end;">
+          <button class="btn-add-reminder" id="btn-save-island-apps" type="button">💾 SAVE APPS</button>
         </div>
       </div>
     </div>

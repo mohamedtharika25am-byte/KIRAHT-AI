@@ -22,6 +22,7 @@ import psutil
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 REMINDERS_FILE = os.path.join(BASE_DIR, "reminders.json")
+ISLAND_CONFIG_FILE = os.path.join(BASE_DIR, "island_config.json")
 
 # Phone-style allowlist: only show important messaging/social notifications on the Island
 DEFAULT_ALLOWED_APPS: Tuple[str, ...] = (
@@ -37,6 +38,77 @@ DEFAULT_ALLOWED_APPS: Tuple[str, ...] = (
     "teams",
     "slack",
 )
+
+
+def load_allowed_apps(config_path: str = ISLAND_CONFIG_FILE) -> List[str]:
+    """Loads user-selected Dynamic Island notification apps from island_config.json."""
+    if not os.path.exists(config_path):
+        return list(DEFAULT_ALLOWED_APPS)
+    try:
+        with open(config_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        apps = data.get("allowed_apps")
+        if isinstance(apps, list) and all(isinstance(a, str) for a in apps):
+            return [a.strip().lower() for a in apps if a.strip()]
+    except Exception:
+        pass
+    return list(DEFAULT_ALLOWED_APPS)
+
+
+def save_allowed_apps(apps: List[str], config_path: str = ISLAND_CONFIG_FILE) -> List[str]:
+    """Persists selected notification apps cleanly to island_config.json."""
+    cleaned = []
+    for a in apps:
+        low = str(a).strip().lower()
+        if low and low not in cleaned:
+            cleaned.append(low)
+    tmp = f"{config_path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"allowed_apps": cleaned}, f, indent=2)
+    os.replace(tmp, config_path)
+    return cleaned
+
+
+_SHORTENERS = ("bit.ly", "tinyurl.com", "is.gd", "rb.gy", "cutt.ly", "shorturl.at", "t.co", "ow.ly")
+_RISKY_TLDS = (".xyz", ".top", ".click", ".zip", ".tk", ".ml", ".ga", ".cf")
+_SCAM_WORDS = ("verify-account", "login-secure", "free-gift", "claim-prize", "kyc-update", "win-cash", "password-reset")
+
+
+def check_url_safety(text: str) -> Optional[Dict[str, str]]:
+    """
+    Lightweight Active Link Safety Guard (ColorOS 17 AI Guard style).
+    Scans text for URLs and flags shortened links, raw IP hosts, punycode, or phishing patterns.
+    """
+    import re
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    urls = re.findall(r"https?://[^\s<>\"')]+", raw, re.IGNORECASE)
+    for url in urls:
+        low = url.lower()
+        try:
+            import urllib.parse
+            host = (urllib.parse.urlparse(low).hostname or "").strip()
+        except Exception:
+            host = ""
+        reasons = []
+        if host and re.match(r"^\d{1,3}(?:\.\d{1,3}){3}$", host):
+            reasons.append("raw IP address link")
+        if host.startswith("xn--") or ".xn--" in host:
+            reasons.append("punycode lookalike domain")
+        if any(host == s or host.endswith(f".{s}") for s in _SHORTENERS):
+            reasons.append("shortened redirect URL")
+        if any(host.endswith(tld) for tld in _RISKY_TLDS):
+            reasons.append("high-risk domain extension")
+        if any(w in low for w in _SCAM_WORDS):
+            reasons.append("suspicious phishing keyword")
+        if reasons:
+            return {
+                "url": url,
+                "reason": ", ".join(reasons),
+                "warning": f"⚠️ Caution: {reasons[0]} ({host or url[:36]})",
+            }
+    return None
 
 APP_BADGE_MAP: Dict[str, Tuple[str, str]] = {
     "whatsapp": ("💬", "#22c55e"),
@@ -136,6 +208,11 @@ def filter_allowed_notifications(
         sender = str(item.get("sender") or app_name).strip()
         message = str(item.get("message") or "").strip()
         icon, color = get_app_badge(app_name)
+        link_warn = check_url_safety(message)
+        if link_warn:
+            message = f"{link_warn['warning']}\n{message}"
+            color = "#f59e0b"
+            icon = "🛡️"
         fresh.append({
             "id": nid,
             "kind": "notification",
@@ -145,6 +222,7 @@ def filter_allowed_notifications(
             "icon": icon,
             "color": color,
             "can_reply": "whatsapp" in app_low,
+            "link_warning": link_warn["warning"] if link_warn else "",
             "ts": item.get("ts") or time.time(),
         })
         if seen_ids is not None:

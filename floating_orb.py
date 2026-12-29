@@ -16,6 +16,7 @@ import io
 import json
 import math
 import os
+import queue
 import socket
 import struct
 import subprocess
@@ -304,6 +305,9 @@ class DynamicIslandApp:
         self.pulse_phase = 0
         self._voice_stop_event = threading.Event()
         self._stop_all = threading.Event()
+        self._ui_queue: "queue.Queue[Any]" = queue.Queue()
+        self._cur_geom: Tuple[int, int, int] = (self.IDLE_WIDTH, self.IDLE_HEIGHT, self.IDLE_HEIGHT)
+        self._morph_after_id: Optional[str] = None
         self._drag_start: Optional[Tuple[int, int]] = None
         self._win_origin: Optional[Tuple[int, int]] = None
         self._was_dragged = False
@@ -694,6 +698,7 @@ class DynamicIslandApp:
         self.menu.add_command(label="🎵 Fluid Cloud (Media / Timer)", command=self.show_fluid_cloud)
         self.menu.add_command(label="🧠 AI Mind Space (Memory)", command=self._peek_mind_space)
         self.menu.add_command(label="📊 Live RAM / CPU Peek", command=self._peek_system_health)
+        self.menu.add_command(label="🛡️ Check Clipboard Link", command=self._peek_clipboard_link_safety)
         self.menu.add_command(label="🔔 Test Notification Peek", command=self._peek_demo_notification)
         self.menu.add_command(label="🌐 Open Full Web HUD", command=self._open_full_hud)
         self.menu.add_separator()
@@ -726,7 +731,7 @@ class DynamicIslandApp:
         self.drawer_outer.coords(self.drawer_win_id, 18, 8)
         self.drawer_outer.itemconfig(self.drawer_win_id, width=self.BAR_WIDTH - 36, height=self.BAR_HEIGHT - 16)
 
-    def _place_window(self, w: int, h: int, radius: int) -> None:
+    def _apply_geom_now(self, w: int, h: int, radius: int) -> None:
         if self.custom_x is not None:
             x, y = clamp_orb_position(self.custom_x, self.custom_y, self.screen_w, self.screen_h, w, h)
         else:
@@ -735,7 +740,41 @@ class DynamicIslandApp:
         self.root.geometry(f"{w}x{h}+{x}+{y}")
         self.root.update_idletasks()
         _apply_exact_round_rgn(self.root.winfo_id(), w, h, radius)
-        self.root.lift()
+        self._cur_geom = (w, h, radius)
+
+    def _place_window(self, w: int, h: int, radius: int, animate: bool = True) -> None:
+        if self._morph_after_id:
+            try:
+                self.root.after_cancel(self._morph_after_id)
+            except Exception:
+                pass
+            self._morph_after_id = None
+
+        sw, sh, sr = self._cur_geom
+        if not animate or (sw == w and sh == h and sr == radius):
+            self._apply_geom_now(w, h, radius)
+            self.root.attributes("-topmost", True)
+            self.root.lift()
+            return
+
+        steps = 4
+        def _step(idx: int) -> None:
+            if self._stop_all.is_set():
+                return
+            t = idx / float(steps)
+            ease = 1.0 - (1.0 - t) ** 2
+            cw = int(round(sw + (w - sw) * ease))
+            ch = int(round(sh + (h - sh) * ease))
+            cr = int(round(sr + (radius - sr) * ease))
+            self._apply_geom_now(cw, ch, cr)
+            if idx < steps:
+                self._morph_after_id = self.root.after(16, lambda: _step(idx + 1))
+            else:
+                self._morph_after_id = None
+                self.root.attributes("-topmost", True)
+                self.root.lift()
+
+        _step(1)
 
     def _reset_center_pos(self) -> None:
         self.custom_x = None
@@ -796,7 +835,7 @@ class DynamicIslandApp:
         """Debounced single-toggle gate preventing multi-listener open/close flicker."""
         now = time.monotonic()
         with self._toggle_lock:
-            if (now - self._last_toggle_ts) < 0.45:
+            if (now - self._last_toggle_ts) < 0.22:
                 return False
             self._last_toggle_ts = now
         self.set_expanded(not self.is_expanded)
@@ -1066,6 +1105,43 @@ class DynamicIslandApp:
             self.set_expanded(False)
         self.show_island_event(ev, auto_expand_context=False)
 
+    def _peek_clipboard_link_safety(self) -> None:
+        try:
+            from island_notifications import check_url_safety
+            clip_txt = ""
+            try:
+                clip_txt = str(self.root.clipboard_get() or "")
+            except Exception:
+                clip_txt = ""
+            res = check_url_safety(clip_txt)
+            if res:
+                ev = {
+                    "id": int(time.time()),
+                    "kind": "alert",
+                    "app": "AI Security Guard",
+                    "sender": "Suspicious Link Detected",
+                    "message": f"{res['warning']}\nReason: {res['reason']}\nURL: {res['url'][:120]}",
+                    "icon": "🛡️",
+                    "color": "#f59e0b",
+                    "can_reply": False,
+                }
+            else:
+                ev = {
+                    "id": int(time.time()),
+                    "kind": "notification",
+                    "app": "AI Security Guard",
+                    "sender": "Clipboard Link Check",
+                    "message": "No suspicious links detected in your clipboard.",
+                    "icon": "✅",
+                    "color": "#10b981",
+                    "can_reply": False,
+                }
+            if self.is_expanded:
+                self.set_expanded(False)
+            self.show_island_event(ev, auto_expand_context=True)
+        except Exception:
+            pass
+
     def _start_island_monitor(self) -> None:
         """Background watcher for WhatsApp/Instagram toasts, high RAM/CPU/Temp, and reminders."""
         def _worker():
@@ -1073,6 +1149,7 @@ class DynamicIslandApp:
                 from island_notifications import (
                     fetch_windows_toast_notifications,
                     filter_allowed_notifications,
+                    load_allowed_apps,
                     get_system_health_snapshot,
                     check_due_island_reminder,
                     IslandAlertTracker,
@@ -1083,7 +1160,11 @@ class DynamicIslandApp:
             tracker = IslandAlertTracker(cooldown_sec=180.0)
             # Seed existing toast IDs so old history doesn't burst on startup
             try:
-                filter_allowed_notifications(fetch_windows_toast_notifications(), seen_ids=self._seen_toast_ids)
+                filter_allowed_notifications(
+                    fetch_windows_toast_notifications(),
+                    allowed_apps=tuple(load_allowed_apps()),
+                    seen_ids=self._seen_toast_ids,
+                )
             except Exception:
                 pass
 
@@ -1091,13 +1172,14 @@ class DynamicIslandApp:
                 time.sleep(5.0)
                 if self._stop_all.is_set():
                     break
-                # 1. Check new WhatsApp / Instagram / messaging notifications
+                # 1. Check new WhatsApp / Instagram / messaging notifications (dynamic allowlist)
                 try:
+                    allowed = tuple(load_allowed_apps())
                     raw_toasts = fetch_windows_toast_notifications()
-                    fresh = filter_allowed_notifications(raw_toasts, seen_ids=self._seen_toast_ids)
+                    fresh = filter_allowed_notifications(raw_toasts, allowed_apps=allowed, seen_ids=self._seen_toast_ids)
                     if fresh:
                         latest = fresh[-1]
-                        self.root.after(0, lambda e=latest: self.show_island_event(e, False))
+                        self._ui_queue.put(lambda e=latest: self.show_island_event(e, False))
                         continue
                 except Exception:
                     pass
@@ -1106,7 +1188,7 @@ class DynamicIslandApp:
                 try:
                     due = check_due_island_reminder(self._seen_reminder_keys)
                     if due:
-                        self.root.after(0, lambda e=due: self.show_island_event(e, False))
+                        self._ui_queue.put(lambda e=due: self.show_island_event(e, False))
                         continue
                 except Exception:
                     pass
@@ -1116,11 +1198,11 @@ class DynamicIslandApp:
                     snap = get_system_health_snapshot()
                     alert = tracker.evaluate(snap)
                     if alert:
-                        self.root.after(0, lambda e=alert: self.show_island_event(e, False))
+                        self._ui_queue.put(lambda e=alert: self.show_island_event(e, False))
                     elif not self.is_expanded and self.island_mode == "idle":
                         # Subtle idle status dot shifts color for live RAM pressure
                         col = "#f43f5e" if snap["ram_pct"] >= 90 else ("#f59e0b" if snap["ram_pct"] >= 82 else "#10b981")
-                        self.root.after(0, lambda c=col: self.idle_canvas.itemconfig(self.status_dot, fill=c))
+                        self._ui_queue.put(lambda c=col: self.idle_canvas.itemconfig(self.status_dot, fill=c))
                 except Exception:
                     pass
 
@@ -1156,6 +1238,15 @@ class DynamicIslandApp:
     def _animate_loop(self) -> None:
         if self._stop_all.is_set():
             return
+        # Drain thread-safe UI actions posted by hotkey/IPC/monitor threads (instant single-press Alt+Space!)
+        for _ in range(16):
+            try:
+                fn = self._ui_queue.get_nowait()
+                fn()
+            except queue.Empty:
+                break
+            except Exception:
+                pass
         self.pulse_phase = (self.pulse_phase + (16 if self.state_mode in ("listening", "thinking", "vision") else 6)) % 360
         col = STATE_COLORS.get(self.state_mode, "#10b981")
         try:
@@ -1502,23 +1593,23 @@ class DynamicIslandApp:
                         if cmd_raw == "PING":
                             conn.sendall(b"PONG\n")
                         elif cmd_raw == "TOGGLE":
-                            self.root.after(0, self.request_toggle)
+                            self._ui_queue.put(self.request_toggle)
                         elif cmd_raw in ("SHOW", "FOCUS"):
-                            self.root.after(0, lambda: self.set_expanded(True))
+                            self._ui_queue.put(lambda: self.set_expanded(True))
                         elif cmd_raw == "HIDE":
-                            self.root.after(0, lambda: self.set_expanded(False))
+                            self._ui_queue.put(lambda: self.set_expanded(False))
                         elif cmd_raw == "CIRCLE":
-                            self.root.after(0, self._launch_circle_search)
+                            self._ui_queue.put(self._launch_circle_search)
                         elif cmd_raw == "VOICE":
-                            self.root.after(0, self._toggle_voice_hotkey)
+                            self._ui_queue.put(self._toggle_voice_hotkey)
                         elif cmd_raw == "FLUID":
-                            self.root.after(0, self.show_fluid_cloud)
+                            self._ui_queue.put(self.show_fluid_cloud)
                         elif cmd_raw.startswith("TIMER "):
                             parts = raw.split(None, 2)
                             if len(parts) >= 2 and parts[1].isdigit():
                                 secs = int(parts[1])
                                 lbl = parts[2] if len(parts) > 2 else "Timer"
-                                self.root.after(0, lambda s=secs, l=lbl: self.start_fluid_timer(s, l))
+                                self._ui_queue.put(lambda s=secs, l=lbl: self.start_fluid_timer(s, l))
                         elif cmd_raw.startswith("HIGHLIGHT "):
                             parts = raw.split(None, 3)
                             if len(parts) >= 3:
@@ -1540,21 +1631,23 @@ class DynamicIslandApp:
         if sys.platform != "win32" or not _user32:
             return
 
-        def _fallback_poller():
+        def _fallback_poller(poll_space: bool = True, poll_v: bool = True):
+            was_space = False
+            was_v = False
             while not self._stop_all.is_set():
                 try:
                     alt_down = bool(_user32.GetAsyncKeyState(VK_MENU) & 0x8000)
-                    space_down = bool(_user32.GetAsyncKeyState(VK_SPACE) & 0x8000)
-                    v_down = bool(_user32.GetAsyncKeyState(VK_V) & 0x8000)
-                    if alt_down and space_down:
-                        self.root.after(0, self.request_toggle)
-                        time.sleep(0.45)
-                    elif alt_down and v_down:
-                        self.root.after(0, self._toggle_voice_hotkey)
-                        time.sleep(0.45)
+                    space_down = poll_space and bool(_user32.GetAsyncKeyState(VK_SPACE) & 0x8000)
+                    v_down = poll_v and bool(_user32.GetAsyncKeyState(VK_V) & 0x8000)
+                    if alt_down and space_down and not was_space:
+                        self._ui_queue.put(self.request_toggle)
+                    if alt_down and v_down and not was_v:
+                        self._ui_queue.put(self._toggle_voice_hotkey)
+                    was_space = bool(alt_down and space_down)
+                    was_v = bool(alt_down and v_down)
                 except Exception:
                     pass
-                time.sleep(0.05)
+                time.sleep(0.025)
 
         def _win32_hotkey_loop():
             reg_space = False
@@ -1562,22 +1655,25 @@ class DynamicIslandApp:
             try:
                 reg_space = bool(_user32.RegisterHotKey(None, HK_ALT_SPACE, MOD_ALT | MOD_NOREPEAT, VK_SPACE))
                 reg_v = bool(_user32.RegisterHotKey(None, HK_ALT_V, MOD_ALT | MOD_NOREPEAT, VK_V))
+                # Always start fast edge-triggered poller for whichever hotkey OS refused to register!
+                if not reg_space or not reg_v:
+                    threading.Thread(
+                        target=_fallback_poller,
+                        args=(not reg_space, not reg_v),
+                        daemon=True,
+                    ).start()
                 if reg_space or reg_v:
                     msg = wintypes.MSG()
                     while not self._stop_all.is_set() and _user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                         if msg.message == WM_HOTKEY:
                             if msg.wParam == HK_ALT_SPACE:
-                                self.root.after(0, self.request_toggle)
+                                self._ui_queue.put(self.request_toggle)
                             elif msg.wParam == HK_ALT_V:
-                                self.root.after(0, self._toggle_voice_hotkey)
+                                self._ui_queue.put(self._toggle_voice_hotkey)
                         _user32.TranslateMessage(ctypes.byref(msg))
                         _user32.DispatchMessageW(ctypes.byref(msg))
-                else:
-                    # Only activate poller if OS RegisterHotKey failed
-                    _fallback_poller()
             except Exception:
-                if not (reg_space or reg_v):
-                    _fallback_poller()
+                threading.Thread(target=_fallback_poller, args=(True, True), daemon=True).start()
             finally:
                 if reg_space:
                     try:
@@ -1595,9 +1691,21 @@ class DynamicIslandApp:
     def shutdown(self) -> None:
         self._stop_all.set()
         self._cancel_peek_timer()
+        if self._morph_after_id:
+            try:
+                self.root.after_cancel(self._morph_after_id)
+            except Exception:
+                pass
+            self._morph_after_id = None
         try:
-            self.prompt_var = None  # type: ignore[assignment]
-            self.ctx_reply_var = None  # type: ignore[assignment]
+            for attr in (
+                "prompt_var", "ctx_reply_var",
+                "pill_bg_photo", "logo_photo", "drawer_logo_photo",
+                "fluid_bg_photo", "peek_bg_photo", "ctx_bg_photo",
+                "bar_bg_photo", "reply_bg_photo",
+            ):
+                if hasattr(self, attr):
+                    setattr(self, attr, None)
         except Exception:
             pass
         try:

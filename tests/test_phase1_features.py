@@ -1,3 +1,4 @@
+import gc
 import json
 import os
 import sys
@@ -117,26 +118,32 @@ class TestPhase1Features(unittest.TestCase):
         self.assertEqual(global_hotkeys.VK_SPACE, 0x20)
         self.assertTrue(hasattr(global_hotkeys, "HK_ORB_ALT_SPACE"))
 
-        # Verify slim DPI-aware DynamicIslandApp builds, morphs & debounces rapid double-toggle
-        with patch.object(floating_orb.DynamicIslandApp, "_start_ipc_server", return_value=None), \
-             patch.object(floating_orb.DynamicIslandApp, "_start_hotkey_listener", return_value=None):
-            island = floating_orb.DynamicIslandApp(start_expanded=False)
-            self.assertEqual(island.IDLE_WIDTH, 152)
-            self.assertEqual(island.IDLE_HEIGHT, 40)
-            self.assertEqual(island.BAR_WIDTH, 520)
-            self.assertIsNone(island.idle_sub_id)
-            self.assertFalse(hasattr(island, "screen_btn"))
-            self.assertTrue(island.request_toggle())
-            self.assertTrue(island.is_expanded)
-            # Immediate 2nd toggle within 0.45s must be debounced (stays open, no flicker!)
-            self.assertFalse(island.request_toggle())
-            self.assertTrue(island.is_expanded)
-            island._show_reply_tray("Ready.", query="test question")
-            rendered = island.reply_text_widget.get("1.0", "end")
-            self.assertIn("You: test question", rendered)
-            self.assertIn("Ready.", rendered)
-            island.set_expanded(False)
-            island.shutdown()
+        # Verify slim DPI-aware DynamicIslandApp builds, morphs & debounces in an isolated Tk process
+        import subprocess
+        tk_code = (
+            "from unittest.mock import patch\n"
+            "import floating_orb\n"
+            "with patch.object(floating_orb.DynamicIslandApp, '_start_ipc_server', return_value=None), "
+            "patch.object(floating_orb.DynamicIslandApp, '_start_hotkey_listener', return_value=None), "
+            "patch.object(floating_orb.DynamicIslandApp, '_start_island_monitor', return_value=None):\n"
+            "    island = floating_orb.DynamicIslandApp(start_expanded=False)\n"
+            "    assert island.IDLE_WIDTH == 152\n"
+            "    assert island.IDLE_HEIGHT == 40\n"
+            "    assert island.BAR_WIDTH == 520\n"
+            "    assert island.idle_sub_id is None\n"
+            "    assert not hasattr(island, 'screen_btn')\n"
+            "    assert island.request_toggle()\n"
+            "    assert island.is_expanded\n"
+            "    assert not island.request_toggle()\n"
+            "    assert island.is_expanded\n"
+            "    island._show_reply_tray('Ready.', query='test question')\n"
+            "    rendered = island.reply_text_widget.get('1.0', 'end')\n"
+            "    assert 'You: test question' in rendered and 'Ready.' in rendered\n"
+            "    island.set_expanded(False)\n"
+            "    island.shutdown()\n"
+        )
+        res = subprocess.run([sys.executable, "-c", tk_code], cwd=WORKSPACE, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
 
         # /api/orb/ask integrates cleanly with core stream
         client = TestClient(web_server.app)

@@ -1,5 +1,7 @@
+import gc
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -67,45 +69,71 @@ class TestIslandNotifications(unittest.TestCase):
             self.assertIsNone(island_notifications.check_due_island_reminder(seen, path=rfile))
 
     def test_island_peek_context_and_dismiss_flow(self):
-        with patch.object(floating_orb.DynamicIslandApp, "_start_ipc_server", return_value=None), \
-             patch.object(floating_orb.DynamicIslandApp, "_start_hotkey_listener", return_value=None), \
-             patch.object(floating_orb.DynamicIslandApp, "_start_island_monitor", return_value=None):
-            app = floating_orb.DynamicIslandApp(start_expanded=False)
-            ev = {
-                "id": 99,
-                "kind": "notification",
-                "app": "WhatsApp",
-                "sender": "Sanju",
-                "message": "Where are you?",
-                "icon": "💬",
-                "color": "#22c55e",
-                "can_reply": True,
-            }
-            app.show_island_event(ev)
-            self.assertEqual(app.island_mode, "peek")
-            app._expand_active_event_context()
-            self.assertEqual(app.island_mode, "context")
-            self.assertIn("Where are you?", app.ctx_msg_text.get("1.0", "end"))
-            app.dismiss_island_event()
-            self.assertEqual(app.island_mode, "idle")
-            app.shutdown()
+        code = (
+            "from unittest.mock import patch\n"
+            "import floating_orb\n"
+            "with patch.object(floating_orb.DynamicIslandApp, '_start_ipc_server', return_value=None), "
+            "patch.object(floating_orb.DynamicIslandApp, '_start_hotkey_listener', return_value=None), "
+            "patch.object(floating_orb.DynamicIslandApp, '_start_island_monitor', return_value=None):\n"
+            "    app = floating_orb.DynamicIslandApp(start_expanded=False)\n"
+            "    ev = {'id': 99, 'kind': 'notification', 'app': 'WhatsApp', 'sender': 'Sanju', 'message': 'Where are you?', 'icon': '💬', 'color': '#22c55e', 'can_reply': True}\n"
+            "    app.show_island_event(ev)\n"
+            "    assert app.island_mode == 'peek'\n"
+            "    app._expand_active_event_context()\n"
+            "    assert app.island_mode == 'context'\n"
+            "    assert 'Where are you?' in app.ctx_msg_text.get('1.0', 'end')\n"
+            "    app.dismiss_island_event()\n"
+            "    assert app.island_mode == 'idle'\n"
+            "    app.shutdown()\n"
+        )
+        res = subprocess.run([sys.executable, "-c", code], cwd=WORKSPACE, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
 
     def test_fluid_cloud_media_timer_and_swipe_to_normal(self):
-        with patch.object(floating_orb.DynamicIslandApp, "_start_ipc_server", return_value=None), \
-             patch.object(floating_orb.DynamicIslandApp, "_start_hotkey_listener", return_value=None), \
-             patch.object(floating_orb.DynamicIslandApp, "_start_island_monitor", return_value=None):
-            app = floating_orb.DynamicIslandApp(start_expanded=False)
-            app.show_fluid_cloud()
-            self.assertEqual(app.island_mode, "fluid")
-            app.collapse_to_idle()
-            self.assertEqual(app.island_mode, "idle")
+        code = (
+            "from unittest.mock import patch\n"
+            "import floating_orb\n"
+            "with patch.object(floating_orb.DynamicIslandApp, '_start_ipc_server', return_value=None), "
+            "patch.object(floating_orb.DynamicIslandApp, '_start_hotkey_listener', return_value=None), "
+            "patch.object(floating_orb.DynamicIslandApp, '_start_island_monitor', return_value=None):\n"
+            "    app = floating_orb.DynamicIslandApp(start_expanded=False)\n"
+            "    app.show_fluid_cloud()\n"
+            "    assert app.island_mode == 'fluid'\n"
+            "    app.collapse_to_idle()\n"
+            "    assert app.island_mode == 'idle'\n"
+            "    app.start_fluid_timer(125, 'Focus')\n"
+            "    assert app.island_mode == 'fluid'\n"
+            "    assert '02:0' in app.fluid_text_lbl.cget('text')\n"
+            "    app.stop_fluid_timer()\n"
+            "    assert app.island_mode == 'idle'\n"
+            "    app.shutdown()\n"
+        )
+        res = subprocess.run([sys.executable, "-c", code], cwd=WORKSPACE, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
 
-            app.start_fluid_timer(125, "Focus")
-            self.assertEqual(app.island_mode, "fluid")
-            self.assertIn("02:0", app.fluid_text_lbl.cget("text"))
-            app.stop_fluid_timer()
-            self.assertEqual(app.island_mode, "idle")
-            app.shutdown()
+    def test_link_safety_guard_and_allowed_apps_config(self):
+        # Suspicious URLs flagged cleanly
+        self.assertIsNotNone(island_notifications.check_url_safety("Win now: http://bit.ly/free-gift"))
+        self.assertIsNotNone(island_notifications.check_url_safety("Login at http://192.168.1.99/login-secure"))
+        self.assertIsNotNone(island_notifications.check_url_safety("Check https://xn--pple-43d.com"))
+        # Normal URLs pass cleanly
+        self.assertIsNone(island_notifications.check_url_safety("See https://github.com/python/cpython"))
+        self.assertIsNone(island_notifications.check_url_safety("Meet you at 5pm!"))
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = os.path.join(td, "island_config.json")
+            saved = island_notifications.save_allowed_apps(["WhatsApp", "telegram"], config_path=cfg)
+            self.assertEqual(saved, ["whatsapp", "telegram"])
+            self.assertEqual(island_notifications.load_allowed_apps(config_path=cfg), ["whatsapp", "telegram"])
+
+            from fastapi.testclient import TestClient
+            import web_server
+            client = TestClient(web_server.app)
+            with patch.object(island_notifications, "ISLAND_CONFIG_FILE", cfg):
+                r_post = client.post("/api/island/apps", json={"allowed_apps": ["whatsapp", "instagram"]}).json()
+                self.assertEqual(r_post["status"], "success")
+                r_get = client.get("/api/island/apps").json()
+                self.assertEqual(r_get["allowed_apps"], ["whatsapp", "instagram"])
 
     def test_ai_mind_space_remember_recall_forget(self):
         import mind_space

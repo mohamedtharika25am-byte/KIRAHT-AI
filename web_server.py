@@ -369,6 +369,32 @@ async def delete_mindspace_item(item_id: str):
     return {"status": "success" if ok else "error", "message": msg, "facts": data["facts"], "events": data["events"]}
 
 
+@app.get("/api/island/apps")
+async def get_island_allowed_apps():
+    """Returns customizable Dynamic Island notification allowlist."""
+    from island_notifications import load_allowed_apps, DEFAULT_ALLOWED_APPS
+    return {
+        "status": "success",
+        "allowed_apps": await asyncio.to_thread(load_allowed_apps),
+        "available_apps": list(DEFAULT_ALLOWED_APPS),
+    }
+
+
+@app.post("/api/island/apps")
+async def post_island_allowed_apps(request: Request):
+    """Saves user-selected Dynamic Island notification apps."""
+    try:
+        body = await request.json()
+        apps = body.get("allowed_apps")
+        if not isinstance(apps, list):
+            return {"status": "error", "message": "allowed_apps must be a list."}
+        from island_notifications import save_allowed_apps
+        saved = await asyncio.to_thread(save_allowed_apps, apps)
+        return {"status": "success", "allowed_apps": saved}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
 @app.post("/api/vision/screen")
 async def post_vision_screen(request: Request):
     """On-demand Current Screen Vision endpoint."""

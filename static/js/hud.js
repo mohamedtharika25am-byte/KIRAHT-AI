@@ -6244,6 +6244,66 @@
   if (btnSaveMindSpace) btnSaveMindSpace.addEventListener('click', saveMindSpaceEntry);
   if (mindSpaceInput) mindSpaceInput.addEventListener('keydown', e => { if (e.key === 'Enter') saveMindSpaceEntry(); });
 
+  // Dynamic Island Allowed Apps Picker Modal
+  const btnIslandAppsModal = document.getElementById('btn-island-apps-modal');
+  const islandAppsModal = document.getElementById('island-apps-modal');
+  const btnCloseIslandApps = document.getElementById('btn-close-island-apps');
+  const islandAppsGrid = document.getElementById('island-apps-grid');
+  const btnSaveIslandApps = document.getElementById('btn-save-island-apps');
+  let selectedIslandApps = new Set();
+
+  function renderIslandAppChips(available, active) {
+    if (!islandAppsGrid) return;
+    selectedIslandApps = new Set((active || []).map(a => String(a).toLowerCase()));
+    islandAppsGrid.innerHTML = (available || []).map(app => {
+      const low = String(app).toLowerCase();
+      const on = selectedIslandApps.has(low);
+      return `<button type="button" class="hud-nav-toggle-btn" data-island-app="${escapeHtml(low)}" style="padding:6px 12px; border-color:${on ? '#22d3ee' : 'rgba(148,163,184,0.3)'}; background:${on ? 'rgba(34,211,238,0.18)' : 'rgba(15,23,42,0.7)'}; color:${on ? '#e0f2fe' : '#94a3b8'};">${on ? '✓ ' : ''}${escapeHtml(app.toUpperCase())}</button>`;
+    }).join('');
+    islandAppsGrid.querySelectorAll('[data-island-app]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-island-app');
+        if (selectedIslandApps.has(key)) selectedIslandApps.delete(key);
+        else selectedIslandApps.add(key);
+        renderIslandAppChips(available, Array.from(selectedIslandApps));
+      });
+    });
+  }
+
+  async function openIslandAppsModal() {
+    if (!islandAppsModal) return;
+    islandAppsModal.style.display = 'flex';
+    try {
+      const r = await fetch('/api/island/apps');
+      const d = await r.json();
+      renderIslandAppChips(d.available_apps || [], d.allowed_apps || []);
+    } catch (e) {
+      if (islandAppsGrid) islandAppsGrid.innerHTML = '<div class="notes-empty-state">Failed to load app settings.</div>';
+    }
+  }
+
+  if (btnIslandAppsModal) btnIslandAppsModal.addEventListener('click', openIslandAppsModal);
+  if (btnCloseIslandApps) btnCloseIslandApps.addEventListener('click', () => { if (islandAppsModal) islandAppsModal.style.display = 'none'; });
+  if (islandAppsModal) {
+    islandAppsModal.addEventListener('click', e => { if (e.target === islandAppsModal) islandAppsModal.style.display = 'none'; });
+    window.addEventListener('keydown', e => { if (e.key === 'Escape' && islandAppsModal.style.display !== 'none') islandAppsModal.style.display = 'none'; });
+  }
+  if (btnSaveIslandApps) {
+    btnSaveIslandApps.addEventListener('click', async () => {
+      try {
+        await fetch('/api/island/apps', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ allowed_apps: Array.from(selectedIslandApps) }),
+        });
+        if (islandAppsModal) islandAppsModal.style.display = 'none';
+        showVoiceToast('🔔 Dynamic Island app filter saved!', 'success');
+      } catch (e) {
+        showVoiceToast('⚠️ Could not save app filter', 'error');
+      }
+    });
+  }
+
   if (btnCloseNotes) btnCloseNotes.addEventListener('click', () => { if (notesModal) notesModal.style.display = 'none'; });
   if (notesModal) {
     notesModal.addEventListener('click', function (e) {
