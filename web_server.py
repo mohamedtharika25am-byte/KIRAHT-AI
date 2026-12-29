@@ -406,6 +406,35 @@ async def post_island_allowed_apps(request: Request):
         return {"status": "error", "message": str(e)}
 
 
+@app.get("/api/computer-use/config")
+async def get_computer_use_config():
+    """Returns KIRAHT computer-use safety toggle, backend info, and live state."""
+    from computer_use import is_rust_backend_available, load_safety_policy, state_bus
+
+    policy = await asyncio.to_thread(load_safety_policy)
+    return {
+        "status": "success",
+        "confirm_send_messages": policy.confirm_send_messages,
+        "rust_backend_available": is_rust_backend_available(),
+        "state": state_bus.current().to_dict(),
+    }
+
+
+@app.post("/api/computer-use/config")
+async def post_computer_use_config(request: Request):
+    """Updates KIRAHT computer-use safety toggle (confirm before sending messages)."""
+    try:
+        body = await request.json()
+        if "confirm_send_messages" not in body or not isinstance(body["confirm_send_messages"], bool):
+            return {"status": "error", "message": "confirm_send_messages must be a boolean."}
+        from computer_use import SafetyPolicy, save_safety_policy
+
+        saved = await asyncio.to_thread(save_safety_policy, SafetyPolicy(confirm_send_messages=body["confirm_send_messages"]))
+        return {"status": "success", "confirm_send_messages": saved.confirm_send_messages}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
 @app.post("/api/vision/screen")
 async def post_vision_screen(request: Request):
     """On-demand Current Screen Vision endpoint."""

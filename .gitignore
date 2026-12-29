@@ -38,6 +38,7 @@ Thumbs.db
 # Machine-specific application cache & runtime config
 apps_cache.json
 island_config.json
+computer_use_config.json
 progress.txt
 
 # Local user notes & personal contacts
