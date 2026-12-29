@@ -149,6 +149,17 @@ class TestToolsAndNotes(unittest.TestCase):
         self.assertIn("google.com/search?q=mycustomunknownapp", opened_urls[0])
         self.assertIn("web search", msg.lower())
 
+        # "open Instagram on Chrome" / "using Brave" must target the requested browser & exact URL (not Brave web search!)
+        calls = []
+        with patch("tools._open_url_visible", side_effect=lambda u, target_browser="": (calls.append((u, target_browser)), target_browser or "chrome")[1]):
+            ok_ig, msg_ig = tools.execute_system_command("open Instagram on Chrome")
+            ok_yt, _ = tools.execute_system_command("open you tube using Brave")
+        self.assertTrue(ok_ig)
+        self.assertTrue(ok_yt)
+        self.assertEqual(calls[0], ("https://www.instagram.com", "chrome"))
+        self.assertIn("Google Chrome", msg_ig)
+        self.assertEqual(calls[1], ("https://www.youtube.com", "brave"))
+
 
 if __name__ == "__main__":
     unittest.main()

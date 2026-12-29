@@ -1123,6 +1123,7 @@ def open_in_target_browser(target_query: str, browser_name: str = "chrome", call
         else:
             clean_target = "google"
 
+    clean_target = normalize_app_name(clean_target) or clean_target
     set_last_app(clean_target)
 
     # Determine URL
@@ -2881,9 +2882,9 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
                 _, t_msg = type_text_into_window(payload, app_query="", call_me=call_me)
                 return True, t_msg
     # 22.2 Browser-Specific Open Commands (Chrome, Brave, Edge, Web)
-    # e.g. "opwn in chrome", "open in chrome", "then open it in brave", "open that in brave", "open in web"
+    # e.g. "open in chrome", "open on chrome", "open using brave", "open that in brave", "open in web"
     browser_only_match = re.search(
-        r"^(?:(?:please|then|now|just|also|okay|ok)\s+)*(?:open|launch|start|opwn)?\s*(?:it|that|this|the app)?\s*in\s+(chrome|google chrome|brave|brave browser|edge|web|browser|default browser)$",
+        r"^(?:(?:please|then|now|just|also|okay|ok)\s+)*(?:open|launch|start|opwn)?\s*(?:it|that|this|the app)?\s*(?:in|on|using|with|via)\s+(chrome|google chrome|brave|brave browser|edge|web|browser|default browser)$",
         cleaned, re.IGNORECASE
     )
     if browser_only_match:
@@ -2892,9 +2893,9 @@ def execute_system_command(user_text: str, call_me: str = "Sir") -> tuple[bool, 
         last = get_last_app()
         return open_in_target_browser(last, b_type, call_me=call_me)
 
-    # e.g. "open pintrest in chrome", "open pinterest in brave", "then open youtube in web"
+    # e.g. "open instagram on chrome", "open pinterest in brave", "open youtube using edge"
     target_in_browser = re.search(
-        r"^(?:(?:please|then|now|just|also|okay|ok)\s+)*(?:open|launch|start|opwn)\s+(.+?)\s+in\s+(chrome|google chrome|brave|brave browser|edge|web|browser|default browser)$",
+        r"^(?:(?:please|then|now|just|also|okay|ok)\s+)*(?:open|launch|start|opwn)\s+(.+?)\s+(?:in|on|using|with|via)\s+(chrome|google chrome|brave|brave browser|edge|web|browser|default browser)$",
         cleaned, re.IGNORECASE
     )
     if target_in_browser:
