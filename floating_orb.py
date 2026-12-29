@@ -272,8 +272,8 @@ class DynamicIslandApp:
     CONTEXT_WIDTH = 428
     CONTEXT_HEIGHT = 176
     BAR_WIDTH = 520
-    BAR_HEIGHT = 58
-    REPLY_HEIGHT = 204
+    BAR_HEIGHT = 62
+    REPLY_HEIGHT = 208
 
     def __init__(self, start_expanded: bool = False):
         ensure_dpi_aware()
@@ -601,12 +601,12 @@ class DynamicIslandApp:
         # Inner content sits comfortably inside the antialiased obsidian pill rim
         self.drawer_frame = tk.Frame(self.drawer_outer, bg="#090e1a", bd=0)
         self.drawer_win_id = self.drawer_outer.create_window(
-            20, 10, window=self.drawer_frame, anchor="nw", width=self.BAR_WIDTH - 40, height=self.BAR_HEIGHT - 20
+            20, 8, window=self.drawer_frame, anchor="nw", width=self.BAR_WIDTH - 40, height=self.BAR_HEIGHT - 16
         )
 
         # Single sleek Raycast / Dynamic Island command row
         inp_row = tk.Frame(self.drawer_frame, bg="#090e1a")
-        inp_row.pack(fill="x", expand=False)
+        inp_row.pack(fill="both", expand=True)
 
         self.drawer_logo_photo = self._load_circular_logo(28)
         logo_img = self.drawer_logo_photo or self.logo_photo
@@ -638,17 +638,17 @@ class DynamicIslandApp:
         self.vision_btn = tk.Button(
             inp_row, text="🎯", bg="#17142e", fg="#22d3ee",
             activebackground="#272052", activeforeground="#ffffff",
-            relief="flat", bd=0, font=("Segoe UI", 10),
-            width=3, pady=5, cursor="hand2",
+            relief="flat", bd=0, font=("Segoe UI Emoji", -15),
+            width=3, pady=3, cursor="hand2",
             command=self._launch_circle_search
         )
         self.vision_btn.pack(side="left", padx=(8, 4))
 
         self.mic_btn = tk.Button(
-            inp_row, text="🎙️", bg="#131e33", fg="#e2e8f0",
+            inp_row, text="🎙", bg="#131e33", fg="#e2e8f0",
             activebackground="#be123c", activeforeground="#ffffff",
-            relief="flat", bd=0, font=("Segoe UI", 10),
-            width=3, pady=5, cursor="hand2",
+            relief="flat", bd=0, font=("Segoe UI Emoji", -15),
+            width=3, pady=3, cursor="hand2",
             command=self._toggle_voice_capture
         )
         self.mic_btn.pack(side="left", padx=(0, 4))
@@ -656,8 +656,8 @@ class DynamicIslandApp:
         self.send_btn = tk.Button(
             inp_row, text="➔", bg="#06b6d4", fg="#041016",
             activebackground="#67e8f9", activeforeground="#041016",
-            relief="flat", bd=0, font=("Segoe UI", 10, "bold"),
-            width=3, pady=5, cursor="hand2",
+            relief="flat", bd=0, font=("Segoe UI", -15, "bold"),
+            width=3, pady=3, cursor="hand2",
             command=lambda: self._submit_prompt_async(self.prompt_var.get(), from_voice=False)
         )
         self.send_btn.pack(side="left", padx=(0, 4))
@@ -665,8 +665,8 @@ class DynamicIslandApp:
         tk.Button(
             inp_row, text="✕", bg="#131c2e", fg="#64748b",
             activebackground="#4c0f24", activeforeground="#fb7185",
-            relief="flat", bd=0, font=("Segoe UI", 9, "bold"),
-            width=3, pady=6, cursor="hand2", command=lambda: self.set_expanded(False)
+            relief="flat", bd=0, font=("Segoe UI", -14, "bold"),
+            width=3, pady=4, cursor="hand2", command=lambda: self.set_expanded(False)
         ).pack(side="left")
 
         # Recessed modern reply well (hidden until a reply arrives)
