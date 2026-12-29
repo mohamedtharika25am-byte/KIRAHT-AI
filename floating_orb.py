@@ -264,17 +264,17 @@ class DynamicIslandApp:
     - With reply card: 520x204 physical px (uniform luminous hairline rim)
     """
 
-    IDLE_WIDTH = 152
-    IDLE_HEIGHT = 40
-    FLUID_WIDTH = 286
-    FLUID_HEIGHT = 44
-    PEEK_WIDTH = 344
-    PEEK_HEIGHT = 50
-    CONTEXT_WIDTH = 428
-    CONTEXT_HEIGHT = 176
-    BAR_WIDTH = 520
-    BAR_HEIGHT = 62
-    REPLY_HEIGHT = 208
+    IDLE_WIDTH = 160
+    IDLE_HEIGHT = 42
+    FLUID_WIDTH = 316
+    FLUID_HEIGHT = 46
+    PEEK_WIDTH = 372
+    PEEK_HEIGHT = 54
+    CONTEXT_WIDTH = 440
+    CONTEXT_HEIGHT = 194
+    BAR_WIDTH = 540
+    BAR_HEIGHT = 60
+    REPLY_HEIGHT = 212
 
     def __init__(self, start_expanded: bool = False):
         ensure_dpi_aware()
@@ -349,23 +349,36 @@ class DynamicIslandApp:
             mask = Image.new("L", (target_size, target_size), 0)
             draw = ImageDraw.Draw(mask)
             draw.ellipse((0, 0, target_size - 1, target_size - 1), fill=255)
-            circle = Image.new("RGBA", (target_size, target_size), (5, 13, 31, 255))
+            circle = Image.new("RGBA", (target_size, target_size), (0, 0, 0, 0))
             circle.paste(img, (0, 0), mask)
             return ImageTk.PhotoImage(circle)
         except Exception:
             return None
 
     def _render_pill_bg(self, w: int, h: int, color: str, radius: Optional[int] = None) -> ImageTk.PhotoImage:
-        """Renders a 3x-supersampled obsidian glass pill/card with subtle outer rim glow."""
+        """Renders a 3x-supersampled obsidian glass pill/card with a uniform unclipped rim."""
         scale = 3
         sw, sh = w * scale, h * scale
         eff_r = int(radius if radius is not None else h)
-        r_px = min(eff_r * scale // 2, sh // 2 - 2) if eff_r < h else sh // 2 - 2
+        r_px = min((eff_r * scale) // 2, sh // 2 - 4) if eff_r < h else sh // 2 - 4
         im = Image.new("RGB", (sw, sh), (6, 10, 20))
         d = ImageDraw.Draw(im)
-        # Subtle inner ambient border + crisp hairline rim
-        d.rounded_rectangle((1, 1, sw - 2, sh - 2), radius=r_px, fill=(10, 15, 28), outline=color, width=3)
-        d.rounded_rectangle((5, 5, sw - 6, sh - 6), radius=max(4, r_px - 4), fill=(9, 14, 26), outline=(28, 43, 68), width=2)
+        # Inset by 2px*scale so Win32 CreateRoundRectRgn never slices off the bright cyan rim
+        pad = 2
+        d.rounded_rectangle(
+            (pad, pad, sw - pad - 1, sh - pad - 1),
+            radius=max(4, r_px - pad),
+            fill=(10, 15, 28),
+            outline=color,
+            width=4,
+        )
+        d.rounded_rectangle(
+            (pad + 5, pad + 5, sw - pad - 6, sh - pad - 6),
+            radius=max(4, r_px - pad - 5),
+            fill=(9, 14, 26),
+            outline=(24, 38, 60),
+            width=2,
+        )
         im = im.resize((w, h), Image.Resampling.LANCZOS)
         return ImageTk.PhotoImage(im)
 
@@ -390,23 +403,24 @@ class DynamicIslandApp:
         self.idle_bg_id = self.idle_canvas.create_image(0, 0, image=self.pill_bg_photo, anchor="nw")
 
         self.ring_oval = self.idle_canvas.create_oval(
-            8, 6, 34, 32, outline="#1e3a5f", width=2, fill="#050911"
+            8, 6, 36, 34, outline="#1e3a5f", width=2, fill="#050911"
         )
         self.ring_arc = self.idle_canvas.create_arc(
-            7, 5, 35, 33, start=0, extent=110, style="arc", outline="#22d3ee", width=2
+            7, 5, 37, 35, start=0, extent=110, style="arc", outline="#22d3ee", width=2
         )
         self.logo_photo = self._load_circular_logo(22)
         if self.logo_photo:
-            self.idle_canvas.create_image(21, 19, image=self.logo_photo)
+            self.idle_canvas.create_image(22, 20, image=self.logo_photo)
         else:
-            self.idle_canvas.create_text(21, 19, text="K", fill="#22d3ee", font=("Segoe UI", -13, "bold"))
+            self.idle_canvas.create_text(22, 20, text="K", fill="#22d3ee", font=("Segoe UI", -13, "bold"))
 
         self.idle_canvas.create_text(
-            44, 20, text="KIRAHT AI", fill="#f8fafc", anchor="w", font=("Segoe UI", -13, "bold")
+            46, self.IDLE_HEIGHT // 2, text="KIRAHT AI", fill="#f8fafc", anchor="w", font=("Segoe UI", -13, "bold")
         )
         # Live pulsing status indicator dot on right end (zero text clutter)
         self.status_dot = self.idle_canvas.create_oval(
-            self.IDLE_WIDTH - 22, 16, self.IDLE_WIDTH - 14, 24,
+            self.IDLE_WIDTH - 24, self.IDLE_HEIGHT // 2 - 4,
+            self.IDLE_WIDTH - 16, self.IDLE_HEIGHT // 2 + 4,
             fill=STATE_COLORS["idle"], outline=""
         )
 
@@ -432,8 +446,8 @@ class DynamicIslandApp:
         self.fluid_bg_id = self.fluid_canvas.create_image(0, 0, image=self.fluid_bg_photo, anchor="nw")
         self.fluid_inner = tk.Frame(self.fluid_canvas, bg="#090e1a", bd=0)
         self.fluid_canvas.create_window(
-            14, 6, window=self.fluid_inner, anchor="nw",
-            width=self.FLUID_WIDTH - 28, height=self.FLUID_HEIGHT - 12
+            18, 6, window=self.fluid_inner, anchor="nw",
+            width=self.FLUID_WIDTH - 36, height=self.FLUID_HEIGHT - 12
         )
 
         self.fluid_icon_lbl = tk.Label(
@@ -491,23 +505,23 @@ class DynamicIslandApp:
         )
         self.peek_bg_id = self.peek_canvas.create_image(0, 0, image=self.peek_bg_photo, anchor="nw")
         self.peek_icon_id = self.peek_canvas.create_text(
-            24, 25, text="💬", fill="#ffffff", font=("Segoe UI", -16)
+            26, self.PEEK_HEIGHT // 2, text="💬", fill="#ffffff", font=("Segoe UI", -16)
         )
         self.peek_title_id = self.peek_canvas.create_text(
-            44, 17, text="", fill="#f8fafc", anchor="w", font=("Segoe UI", -12, "bold")
+            48, 19, text="", fill="#f8fafc", anchor="w", font=("Segoe UI", -12, "bold")
         )
         self.peek_msg_id = self.peek_canvas.create_text(
-            44, 33, text="", fill="#94a3b8", anchor="w", font=("Segoe UI", -11)
+            48, 36, text="", fill="#94a3b8", anchor="w", font=("Segoe UI", -11)
         )
-        # Right-edge '>' swipe button to dismiss peek back to normal pill
+        # Right-edge '>' swipe button positioned cleanly inside the curved pill rim
         peek_swipe_btn = tk.Button(
             self.peek_canvas, text="›", bg="#111927", fg="#22d3ee",
             activebackground="#1e293b", activeforeground="#ffffff",
-            relief="flat", bd=0, font=("Segoe UI", 12, "bold"),
-            width=2, cursor="hand2", command=self.dismiss_island_event
+            relief="flat", bd=0, font=("Segoe UI", -15, "bold"),
+            width=2, pady=1, cursor="hand2", command=self.dismiss_island_event
         )
         self.peek_canvas.create_window(
-            self.PEEK_WIDTH - 16, self.PEEK_HEIGHT // 2, window=peek_swipe_btn, anchor="e"
+            self.PEEK_WIDTH - 20, self.PEEK_HEIGHT // 2, window=peek_swipe_btn, anchor="e"
         )
         self.peek_canvas.bind("<Button-1>", lambda _e: self._expand_active_event_context())
         self.peek_canvas.bind("<Button-3>", self._on_right_click)
@@ -527,12 +541,12 @@ class DynamicIslandApp:
         self.ctx_bg_id = self.ctx_canvas.create_image(0, 0, image=self.ctx_bg_photo, anchor="nw")
         self.ctx_inner = tk.Frame(self.ctx_canvas, bg="#090e1a", bd=0)
         self.ctx_canvas.create_window(
-            18, 12, window=self.ctx_inner, anchor="nw",
-            width=self.CONTEXT_WIDTH - 36, height=self.CONTEXT_HEIGHT - 24
+            20, 12, window=self.ctx_inner, anchor="nw",
+            width=self.CONTEXT_WIDTH - 40, height=self.CONTEXT_HEIGHT - 24
         )
 
         hdr = tk.Frame(self.ctx_inner, bg="#090e1a")
-        hdr.pack(fill="x")
+        hdr.pack(side="top", fill="x")
         self.ctx_header_lbl = tk.Label(
             hdr, text="💬 WhatsApp • Sender", bg="#090e1a", fg="#22d3ee",
             font=("Segoe UI", 10, "bold"), anchor="w"
@@ -545,14 +559,7 @@ class DynamicIslandApp:
             width=3, pady=2, cursor="hand2", command=self.dismiss_island_event
         ).pack(side="right")
 
-        msg_wrap = tk.Frame(self.ctx_inner, bg="#1e293b", padx=1, pady=1)
-        msg_wrap.pack(fill="both", expand=True, pady=(8, 8))
-        self.ctx_msg_text = tk.Text(
-            msg_wrap, bg=BG_REPLY, fg=TEXT_PRIMARY, wrap="word",
-            relief="flat", bd=6, font=("Segoe UI", 9), height=4
-        )
-        self.ctx_msg_text.pack(fill="both", expand=True)
-
+        # Pack bottom action/reply rows FIRST so they are NEVER pushed off-screen
         self.ctx_reply_row = tk.Frame(self.ctx_inner, bg="#090e1a")
         self.ctx_reply_var = tk.StringVar()
         reply_wrap = tk.Frame(self.ctx_reply_row, bg="#1e293b", padx=1, pady=1)
@@ -560,7 +567,7 @@ class DynamicIslandApp:
         self.ctx_reply_entry = tk.Entry(
             reply_wrap, textvariable=self.ctx_reply_var,
             bg=BG_CARD, fg="#f8fafc", insertbackground=BORDER_CYAN,
-            relief="flat", bd=4, font=("Segoe UI", 9)
+            relief="flat", bd=5, font=("Segoe UI", 9)
         )
         self.ctx_reply_entry.pack(fill="x", expand=True)
         self.ctx_reply_entry.bind("<Return>", lambda _e: self._send_island_reply_async())
@@ -568,7 +575,7 @@ class DynamicIslandApp:
         tk.Button(
             self.ctx_reply_row, text="Send ➔", bg="#06b6d4", fg="#041016",
             activebackground="#67e8f9", relief="flat", bd=0,
-            font=("Segoe UI", 9, "bold"), padx=10, pady=4, cursor="hand2",
+            font=("Segoe UI", 9, "bold"), padx=12, pady=5, cursor="hand2",
             command=self._send_island_reply_async
         ).pack(side="left", padx=(6, 0))
 
@@ -591,6 +598,14 @@ class DynamicIslandApp:
             padx=10, pady=4, cursor="hand2", command=self.dismiss_island_event
         ).pack(side="right")
 
+        msg_wrap = tk.Frame(self.ctx_inner, bg="#1e293b", padx=1, pady=1)
+        msg_wrap.pack(side="top", fill="both", expand=True, pady=(8, 8))
+        self.ctx_msg_text = tk.Text(
+            msg_wrap, bg=BG_REPLY, fg=TEXT_PRIMARY, wrap="word",
+            relief="flat", bd=6, font=("Segoe UI", 9), height=3
+        )
+        self.ctx_msg_text.pack(fill="both", expand=True)
+
     def _build_command_bar(self) -> None:
         self.drawer_outer = tk.Canvas(
             self.root,
@@ -611,7 +626,7 @@ class DynamicIslandApp:
         # Inner content sits comfortably inside the antialiased obsidian pill rim
         self.drawer_frame = tk.Frame(self.drawer_outer, bg="#090e1a", bd=0)
         self.drawer_win_id = self.drawer_outer.create_window(
-            20, 8, window=self.drawer_frame, anchor="nw", width=self.BAR_WIDTH - 40, height=self.BAR_HEIGHT - 16
+            24, 9, window=self.drawer_frame, anchor="nw", width=self.BAR_WIDTH - 48, height=self.BAR_HEIGHT - 18
         )
 
         # Single sleek Raycast / Dynamic Island command row
@@ -732,8 +747,8 @@ class DynamicIslandApp:
         if self.is_expanded:
             self.drawer_outer.config(width=self.BAR_WIDTH, height=self.REPLY_HEIGHT)
             self.drawer_outer.itemconfig(self.drawer_bg_id, image=self.reply_bg_photo)
-            self.drawer_outer.coords(self.drawer_win_id, 16, 10)
-            self.drawer_outer.itemconfig(self.drawer_win_id, width=self.BAR_WIDTH - 32, height=self.REPLY_HEIGHT - 20)
+            self.drawer_outer.coords(self.drawer_win_id, 20, 12)
+            self.drawer_outer.itemconfig(self.drawer_win_id, width=self.BAR_WIDTH - 40, height=self.REPLY_HEIGHT - 24)
             self._place_window(self.BAR_WIDTH, self.REPLY_HEIGHT, 28)
 
     def _hide_reply_tray(self) -> None:
@@ -741,23 +756,23 @@ class DynamicIslandApp:
         self.reply_box.pack_forget()
         self.drawer_outer.config(width=self.BAR_WIDTH, height=self.BAR_HEIGHT)
         self.drawer_outer.itemconfig(self.drawer_bg_id, image=self.bar_bg_photo)
-        self.drawer_outer.coords(self.drawer_win_id, 18, 8)
-        self.drawer_outer.itemconfig(self.drawer_win_id, width=self.BAR_WIDTH - 36, height=self.BAR_HEIGHT - 16)
+        self.drawer_outer.coords(self.drawer_win_id, 24, 9)
+        self.drawer_outer.itemconfig(self.drawer_win_id, width=self.BAR_WIDTH - 48, height=self.BAR_HEIGHT - 18)
 
     def _apply_scale_dimensions(self, scale: float) -> None:
         s = max(0.8, min(1.4, float(scale)))
         self.ui_scale = s
-        self.IDLE_WIDTH = int(round(152 * s))
-        self.IDLE_HEIGHT = int(round(40 * s))
-        self.FLUID_WIDTH = int(round(286 * s))
-        self.FLUID_HEIGHT = int(round(44 * s))
-        self.PEEK_WIDTH = int(round(344 * s))
-        self.PEEK_HEIGHT = int(round(50 * s))
-        self.CONTEXT_WIDTH = int(round(428 * s))
-        self.CONTEXT_HEIGHT = int(round(176 * s))
-        self.BAR_WIDTH = int(round(520 * s))
-        self.BAR_HEIGHT = int(round(62 * s))
-        self.REPLY_HEIGHT = int(round(208 * s))
+        self.IDLE_WIDTH = int(round(160 * s))
+        self.IDLE_HEIGHT = int(round(42 * s))
+        self.FLUID_WIDTH = int(round(316 * s))
+        self.FLUID_HEIGHT = int(round(46 * s))
+        self.PEEK_WIDTH = int(round(372 * s))
+        self.PEEK_HEIGHT = int(round(54 * s))
+        self.CONTEXT_WIDTH = int(round(440 * s))
+        self.CONTEXT_HEIGHT = int(round(194 * s))
+        self.BAR_WIDTH = int(round(540 * s))
+        self.BAR_HEIGHT = int(round(60 * s))
+        self.REPLY_HEIGHT = int(round(212 * s))
 
     def set_island_scale(self, scale: float) -> None:
         """Resizes the Dynamic Island across all modes & persists choice to island_config.json."""
@@ -815,7 +830,7 @@ class DynamicIslandApp:
         _apply_exact_round_rgn(self.root.winfo_id(), w, h, radius)
         self._cur_geom = (w, h, radius)
 
-    def _place_window(self, w: int, h: int, radius: int, animate: bool = True) -> None:
+    def _place_window(self, w: int, h: int, radius: int, animate: bool = False) -> None:
         if self._morph_after_id:
             try:
                 self.root.after_cancel(self._morph_after_id)
@@ -1086,12 +1101,12 @@ class DynamicIslandApp:
         self.ctx_taskmgr_btn.pack_forget()
         if ev.get("can_reply"):
             self.ctx_reply_var.set("")
-            self.ctx_reply_row.pack(fill="x")
+            self.ctx_reply_row.pack(side="bottom", fill="x", pady=(0, 2))
             self.root.after(40, self.ctx_reply_entry.focus_force)
         else:
             if ev.get("kind") == "alert":
                 self.ctx_taskmgr_btn.pack(side="left", padx=(0, 6), before=self.ctx_hud_btn)
-            self.ctx_actions_row.pack(fill="x")
+            self.ctx_actions_row.pack(side="bottom", fill="x", pady=(0, 2))
 
         self._hide_all_island_views()
         self.ctx_canvas.pack(fill="both", expand=True)
