@@ -3,6 +3,52 @@ All notable changes, version upgrades, bug fixes, UI overhauls, and architectura
 
 Format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), adhering to Semantic Versioning (`vMAJOR.MINOR.PATCH`).
 
+## ⚡ [v2.9.1] — 2026-12-28 (Dynamic Island Notifications, Inline Reply, Task Manager Alerts & Chat Alignment)
+
+### 📌 Summary (சுருக்கம்):
+Upgraded the desktop Floating Pill into a phone-style Dynamic Island with live notifications, system health alerts, dedicated voice hotkey, and clean HUD chat layout:
+1. **Obsidian Glass `KIRAHT AI` Dynamic Island (`floating_orb.py` — `2074243`, `ae4363a`):**
+   - 3× supersampled rounded obsidian-glass capsule (`152×40` idle, `520×58` bar, `520×204` reply card) matching exact Win32 `CreateRoundRectRgn` geometry with zero corner overflow.
+   - Added Win32 Named Mutex single-instance guard (`Local\KIRAHT_DynamicIsland_SingleInstance`) to eliminate duplicate overlapping pills.
+   - Double-tapping the KIRAHT logo in either the idle pill or expanded bar focuses the existing Web HUD window/tab (or opens `http://127.0.0.1:8000`).
+2. **Live Notification Peek, Inline Reply & System Alerts (`island_notifications.py` — `ef96a72`, `99803c8`):**
+   - Polls Windows 11 native WinRT `UserNotificationListener` (zero extra packages, windowless) filtered to WhatsApp, Instagram, Telegram, Discord, Mail, Outlook, Gmail, Messages, Teams, and Slack.
+   - Click peek banner (`344×50`) to inspect full message context (`428×176`) without opening the app, with direct inline quick reply for WhatsApp.
+   - Live CPU / RAM / optional Thermal threshold alerts with cooldown plus due reminders/alarms/prayer peeks from `reminders.json`.
+   - Added one-click **`🛠️ Task Manager`** button inside both Dynamic Island alert cards and Web HUD System Guardian cards (`POST /api/system/taskmanager`).
+3. **Web HUD Polish & Fixes (`static/js/hud.js`, `static/css/hud.css`, `static/index.html` — `81b6186`, `ae4363a`, `cdab344`):**
+   - Removed the redundant `👁️ SCREEN` button from the Web HUD navbar (unified into Circle-to-Search).
+   - Fixed mic mute leak by introducing `isMicMutedByUser`, using `recognition.abort()`, guarding `rec.onresult`, and blocking silent auto-restarts while muted.
+   - Eliminated wasted `44px` vertical avatar gutter beside chat bubbles by stacking compact `24×24` avatars cleanly above full-width aligned cards.
+4. **Dedicated Voice Hotkey (`global_hotkeys.py`, `floating_orb.py` — `aca0e6e`):**
+   - Added **`Alt + V`** global hotkey to expand the Dynamic Island and immediately toggle voice capture.
+
+---
+
+## ⚡ [v2.9.0] — 2026-12-28 (Circle-to-Search, Offline STT, Lossless Notepad Essays & Intent Normalization)
+
+### 📌 Summary (சுருக்கம்):
+Consolidated multimodal screen search, offline speech recognition, safe Notepad essay handling, and smarter intent routing:
+1. **Circle-to-Search Overlay (`circle_search.py` — `4868b55`, `7fa14ef`, `8bee68c`):**
+   - Global **`Ctrl + Shift + C`** freeze-frame overlay to circle any region and query dual-image Vision (crop + page context).
+   - Added clickable **`🖥️ Full Screen (F)`** capture button (`F` / `Ctrl+F`), **`💾 Save`** crop to `~/Pictures/Screenshots`, and safe Web Search guard preventing error strings from opening in Google Search.
+   - Cleaned up duplicate `[F] Full Screen` hint text from the overlay banner.
+2. **Offline Whisper STT & Local Ollama Vision Fallback (`core.py`, `screen_brain.py` — `7fa14ef`):**
+   - Added `transcribe_wav_offline()` using locally cached `faster-whisper` (`tiny`, `local_files_only=True`) as fallback inside `floating_orb.py` and `circle_search.py`.
+   - Added `_try_ollama_vision()` to automatically use installed Ollama vision models (`qwen2.5vl` / `moondream` / `llava`) when offline, with a clear message when only text-only models like `qwen2.5:3b` are installed.
+3. **Lossless Notepad Essay Generation (`tools.py`, `system_tools.py`, `core.py` — `04b9d9a`, `1c97954`, `11e579f`):**
+   - Added `is_generative_type_request()` so commands like `"open notepad write an essay..."` (with or without `"and"`) defer to the LLM instead of typing the prompt verbatim or searching for a desktop app by sentence name.
+   - Multi-line / `> 40` char text for Notepad writes exact UTF-8 files under `~/Documents/KIRAHT Notes/` and opens directly with `notepad.exe`—eliminating WinUI 3 `SendInput` dropped/repeated keys—and blocks raw keystroke fallback for long text in other apps.
+4. **Canonical App Normalization & Auto Web Fallback (`tools.py`, `core.py` — `e44b77c`):**
+   - Added `normalize_app_name()` so spaced/hyphenated variants (`note pad` / `Note-Pad` / `notepad`, `you tube` / `youtube`, `vs code` / `visual studio code`) resolve identically.
+   - Missing desktop apps automatically fall back to `WEB_SITES` or Google search in the default browser instead of dead-ending.
+   - Added Intent-First directive to the core system prompt and Keo Library MCP tool integration (`4ae71b7`).
+5. **Contextual File Follow-up & Hotkey Stability (`tools.py`, `floating_orb.py` — `912732b`, `b960368`, `1e56b7e`, `ae1c859`):**
+   - Resolves recent files from chat history with candidate suggestions when ambiguous.
+   - Fixed `Ctrl+K` input focus across Web HUD & pill, and debounced `Alt+Space` toggles to eliminate flicker.
+
+---
+
 ## ⚡ [v2.8.4] — 2026-10-27 02:05 PM IST (Auto-Shutdown Backend Server When Browser Window/Tab Closes)
 
 ### 📌 Summary (சுருக்கம்):
