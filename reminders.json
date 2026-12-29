@@ -10,14 +10,15 @@
       "name": "Dhuhr (ளுஹர்)",
       "time": "13:15",
       "enabled": true,
-      "last_triggered": ""
+      "last_triggered": "2026-12-29"
     },
     "asr": {
       "name": "Asr (அஸர்)",
       "time": "16:40",
       "enabled": true,
       "last_triggered": "2026-12-03",
-      "status": "accepted"
+      "status": "accepted",
+      "last_pre_triggered": "2026-12-28"
     },
     "maghrib": {
       "name": "Maghrib (மஃரிப்)",
@@ -42,7 +43,10 @@
       "days": [
         "daily"
       ],
-      "last_triggered": "2026-12-23"
+      "last_triggered": "2026-12-28",
+      "status": "accepted",
+      "snooze_until": "",
+      "snooze_date": ""
     }
   ],
   "settings": {
@@ -54,7 +58,7 @@
     "country": "India"
   },
   "alarms": [],
-  "last_triggered_id": "rem_hydrate",
+  "last_triggered_id": "prayer_dhuhr",
   "memorable_dates": [
     {
       "id": "mem_1796636848509",
