@@ -358,3 +358,55 @@ def dispatch_inline_reply(app_name: str, sender: str, reply_text: str) -> Tuple[
     except Exception:
         pass
     return True, f"Reply copied — open {app_name} to send."
+
+
+_PS_MEDIA_SCRIPT = r"""
+$ErrorActionPreference = 'SilentlyContinue'
+[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime] | Out-Null
+$op = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()
+$deadline = [DateTime]::UtcNow.AddSeconds(2)
+while ($op.Status -eq 'Started' -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 30 }
+if ($op.Status -ne 'Completed') { Write-Output ''; exit 0 }
+$mgr = $op.GetResults()
+$sess = $mgr.GetCurrentSession()
+if (-not $sess) { Write-Output ''; exit 0 }
+$pb = $sess.GetPlaybackInfo()
+$propOp = $sess.TryGetMediaPropertiesAsync()
+$dl2 = [DateTime]::UtcNow.AddSeconds(2)
+while ($propOp.Status -eq 'Started' -and [DateTime]::UtcNow -lt $dl2) { Start-Sleep -Milliseconds 30 }
+if ($propOp.Status -ne 'Completed') { Write-Output ''; exit 0 }
+$props = $propOp.GetResults()
+[PSCustomObject]@{
+    title = [string]$props.Title
+    artist = [string]$props.Artist
+    status = [string]$pb.PlaybackStatus
+} | ConvertTo-Json -Compress
+"""
+
+
+def fetch_now_playing_media() -> Optional[Dict[str, str]]:
+    """Reads currently playing media title/artist via Windows 11 native WinRT SMTC."""
+    if sys.platform != "win32":
+        return None
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", _PS_MEDIA_SCRIPT],
+            capture_output=True,
+            text=True,
+            timeout=4.0,
+            creationflags=0x08000000,
+        )
+        raw = (res.stdout or "").strip()
+        if not raw:
+            return None
+        info = json.loads(raw)
+        title = str(info.get("title") or "").strip()
+        if not title:
+            return None
+        return {
+            "title": title,
+            "artist": str(info.get("artist") or "").strip(),
+            "status": str(info.get("status") or "").strip(),
+        }
+    except Exception:
+        return None

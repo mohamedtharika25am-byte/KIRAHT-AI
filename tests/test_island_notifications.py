@@ -137,6 +137,20 @@ class TestIslandNotifications(unittest.TestCase):
             self.assertTrue(ok_f)
             self.assertIn("Removed", msg_f)
 
+            # REST API CRUD check using isolated temp file
+            from fastapi.testclient import TestClient
+            import web_server
+            client = TestClient(web_server.app)
+            with patch.object(mind_space, "MEMORY_FILE", mfile):
+                r_post = client.post("/api/mindspace", json={"text": "Favorite IDE is VS Code"}).json()
+                self.assertEqual(r_post["status"], "success")
+                r_get = client.get("/api/mindspace").json()
+                self.assertEqual(len(r_get["facts"]), 1)
+                fid = r_get["facts"][0]["id"]
+                r_del = client.delete(f"/api/mindspace/{fid}").json()
+                self.assertEqual(r_del["status"], "success")
+                self.assertEqual(r_del["facts"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

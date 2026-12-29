@@ -6160,6 +6160,90 @@
     });
   }
   if (welcomeChipNotes) welcomeChipNotes.addEventListener('click', openNotesModal);
+
+  // AI Mind Space Memory Vault Modal
+  const btnMindSpaceModal = document.getElementById('btn-mindspace-modal');
+  const mindSpaceModal = document.getElementById('mindspace-modal');
+  const btnCloseMindSpace = document.getElementById('btn-close-mindspace');
+  const mindSpaceInput = document.getElementById('mindspace-input');
+  const btnSaveMindSpace = document.getElementById('btn-save-mindspace');
+  const mindSpaceList = document.getElementById('mindspace-modal-list');
+  const mindSpaceCount = document.getElementById('mindspace-count');
+
+  function renderMindSpace(facts, events) {
+    if (!mindSpaceList) return;
+    const all = [
+      ...(Array.isArray(events) ? events : []).map(e => ({ ...e, kind: 'event' })),
+      ...(Array.isArray(facts) ? facts : []).map(f => ({ ...f, kind: 'fact' })),
+    ];
+    if (mindSpaceCount) mindSpaceCount.textContent = `${all.length} ITEM${all.length === 1 ? '' : 'S'}`;
+    if (!all.length) {
+      mindSpaceList.innerHTML = '<div class="notes-empty-state">No saved facts or events yet. Add one above or say "remember that ..."</div>';
+      return;
+    }
+    mindSpaceList.innerHTML = all.slice().reverse().map(item => `
+      <div class="note-card" style="padding:10px 12px; display:flex; align-items:center; justify-content:space-between; gap:10px;">
+        <div style="min-width:0; flex:1;">
+          <div style="font-size:10px; color:${item.kind === 'event' ? '#fbbf24' : '#38bdf8'}; font-weight:700; margin-bottom:2px;">
+            ${item.kind === 'event' ? '📅 EVENT' : '🧠 FACT'} ${item.saved_at ? '• ' + escapeHtml(item.saved_at) : ''}
+          </div>
+          <div style="font-size:12.5px; color:#f1f5f9; word-break:break-word;">${escapeHtml(item.text || '')}</div>
+        </div>
+        <button type="button" class="btn-note-delete" data-ms-id="${escapeHtml(item.id || '')}" title="Forget">🗑️</button>
+      </div>
+    `).join('');
+    mindSpaceList.querySelectorAll('[data-ms-id]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-ms-id');
+        if (!id) return;
+        const r = await fetch(`/api/mindspace/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        const d = await r.json();
+        renderMindSpace(d.facts, d.events);
+        showVoiceToast('🧠 Forgot item from AI Mind Space', 'info');
+      });
+    });
+  }
+
+  async function openMindSpaceModal() {
+    if (!mindSpaceModal) return;
+    mindSpaceModal.style.display = 'flex';
+    try {
+      const r = await fetch('/api/mindspace');
+      const d = await r.json();
+      renderMindSpace(d.facts, d.events);
+    } catch (e) {
+      if (mindSpaceList) mindSpaceList.innerHTML = '<div class="notes-empty-state">Failed to load AI Mind Space.</div>';
+    }
+    if (mindSpaceInput) setTimeout(() => mindSpaceInput.focus(), 50);
+  }
+
+  async function saveMindSpaceEntry() {
+    const txt = (mindSpaceInput && mindSpaceInput.value || '').trim();
+    if (!txt) return;
+    try {
+      const r = await fetch('/api/mindspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: txt }),
+      });
+      const d = await r.json();
+      if (mindSpaceInput) mindSpaceInput.value = '';
+      renderMindSpace(d.facts, d.events);
+      showVoiceToast('🧠 Saved to AI Mind Space', 'success');
+    } catch (e) {
+      showVoiceToast('⚠️ Could not save memory', 'error');
+    }
+  }
+
+  if (btnMindSpaceModal) btnMindSpaceModal.addEventListener('click', openMindSpaceModal);
+  if (btnCloseMindSpace) btnCloseMindSpace.addEventListener('click', () => { if (mindSpaceModal) mindSpaceModal.style.display = 'none'; });
+  if (mindSpaceModal) {
+    mindSpaceModal.addEventListener('click', e => { if (e.target === mindSpaceModal) mindSpaceModal.style.display = 'none'; });
+    window.addEventListener('keydown', e => { if (e.key === 'Escape' && mindSpaceModal.style.display !== 'none') mindSpaceModal.style.display = 'none'; });
+  }
+  if (btnSaveMindSpace) btnSaveMindSpace.addEventListener('click', saveMindSpaceEntry);
+  if (mindSpaceInput) mindSpaceInput.addEventListener('keydown', e => { if (e.key === 'Enter') saveMindSpaceEntry(); });
+
   if (btnCloseNotes) btnCloseNotes.addEventListener('click', () => { if (notesModal) notesModal.style.display = 'none'; });
   if (notesModal) {
     notesModal.addEventListener('click', function (e) {

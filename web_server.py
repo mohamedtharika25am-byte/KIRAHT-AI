@@ -336,6 +336,39 @@ async def post_open_task_manager():
         return {"status": "error", "message": str(e)}
 
 
+@app.get("/api/mindspace")
+async def get_mindspace():
+    """Returns AI Mind Space learned_facts and personal_events from memory.json."""
+    from mind_space import get_mind_space_items
+    data = await asyncio.to_thread(get_mind_space_items)
+    return {"status": "success", "facts": data["facts"], "events": data["events"]}
+
+
+@app.post("/api/mindspace")
+async def post_mindspace(request: Request):
+    """Saves a new fact or event into AI Mind Space (memory.json)."""
+    try:
+        body = await request.json()
+        text = str(body.get("text") or "").strip()
+        if not text:
+            return {"status": "error", "message": "Please enter a fact or event to save."}
+        from mind_space import remember_item, get_mind_space_items
+        ok, msg = await asyncio.to_thread(remember_item, text)
+        data = await asyncio.to_thread(get_mind_space_items)
+        return {"status": "success" if ok else "error", "message": msg, "facts": data["facts"], "events": data["events"]}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+@app.delete("/api/mindspace/{item_id}")
+async def delete_mindspace_item(item_id: str):
+    """Deletes a specific AI Mind Space item by id."""
+    from mind_space import delete_item_by_id, get_mind_space_items
+    ok, msg = await asyncio.to_thread(delete_item_by_id, item_id)
+    data = await asyncio.to_thread(get_mind_space_items)
+    return {"status": "success" if ok else "error", "message": msg, "facts": data["facts"], "events": data["events"]}
+
+
 @app.post("/api/vision/screen")
 async def post_vision_screen(request: Request):
     """On-demand Current Screen Vision endpoint."""

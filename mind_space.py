@@ -75,6 +75,34 @@ def remember_item(text: str, path: str = MEMORY_FILE) -> Tuple[bool, str]:
     return True, f"Saved {label} to AI Mind Space: \"{clean}\""
 
 
+def get_mind_space_items(path: str = MEMORY_FILE) -> Dict[str, List[Dict[str, Any]]]:
+    """Returns raw learned_facts and personal_events lists for Web HUD / API."""
+    mem = _load_memory_safe(path)
+    return {
+        "facts": list(mem.get("learned_facts") or []),
+        "events": list(mem.get("personal_events") or []),
+    }
+
+
+def delete_item_by_id(item_id: str, path: str = MEMORY_FILE) -> Tuple[bool, str]:
+    """Deletes a single AI Mind Space item by its exact id."""
+    target_id = (item_id or "").strip()
+    if not target_id:
+        return False, "Missing item id."
+    mem = _load_memory_safe(path)
+    removed = False
+    for key in ("learned_facts", "personal_events"):
+        items = list(mem.get(key) or [])
+        kept = [it for it in items if not (isinstance(it, dict) and str(it.get("id") or "") == target_id)]
+        if len(kept) != len(items):
+            removed = True
+            mem[key] = kept
+    if not removed:
+        return False, f"Item '{target_id}' not found."
+    _save_memory_safe(mem, path)
+    return True, "Removed from AI Mind Space."
+
+
 def list_mind_space(path: str = MEMORY_FILE, limit: int = 12) -> str:
     """Returns a concise summary of saved AI Mind Space facts and events."""
     mem = _load_memory_safe(path)

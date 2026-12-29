@@ -854,10 +854,38 @@ class DynamicIslandApp:
             self.fluid_icon_lbl.config(text="🎵", fg="#22d3ee")
             self.fluid_text_lbl.config(text="Media")
             self.fluid_media_frame.pack(side="left", padx=(2, 2))
+            self._refresh_fluid_media_title_async()
 
         self._hide_all_island_views()
         self.fluid_canvas.pack(fill="both", expand=True)
         self._place_window(self.FLUID_WIDTH, self.FLUID_HEIGHT, self.FLUID_HEIGHT)
+
+    def _refresh_fluid_media_title_async(self) -> None:
+        """Fetches live playing media title via WinRT without blocking the Tk UI loop."""
+        def _worker():
+            try:
+                from island_notifications import fetch_now_playing_media
+                info = fetch_now_playing_media()
+                if not info or not info.get("title"):
+                    return
+                label = info["title"]
+                if info.get("artist"):
+                    label = f"{label} — {info['artist']}"
+                short = (label[:18] + "…") if len(label) > 19 else label
+
+                def _apply():
+                    if self.island_mode == "fluid" and not (self._timer_end_ts and self._timer_end_ts > time.time()):
+                        self.fluid_text_lbl.config(text=short)
+
+                if not self._stop_all.is_set():
+                    try:
+                        self.root.after(0, _apply)
+                    except RuntimeError:
+                        pass
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def collapse_to_idle(self) -> None:
         """Swipes cleanly back to the normal compact KIRAHT AI pill."""
@@ -1566,6 +1594,12 @@ class DynamicIslandApp:
 
     def shutdown(self) -> None:
         self._stop_all.set()
+        self._cancel_peek_timer()
+        try:
+            self.prompt_var = None  # type: ignore[assignment]
+            self.ctx_reply_var = None  # type: ignore[assignment]
+        except Exception:
+            pass
         try:
             self.root.quit()
             self.root.destroy()
