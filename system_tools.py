@@ -1727,11 +1727,82 @@ def is_whatsapp_focused() -> bool:
         pass
     return False
 
+def _click_whatsapp_search_result(search_term: str) -> bool:
+    """Finds and clicks the matching contact/chat in WhatsApp's Chats/Contacts section.
+
+    Explicitly avoids clicking rows below the 'Messages' search heading so a chat
+    whose message history merely contains the keyword (e.g. 'Deepak Aids' containing
+    'tharik jarvis') is never opened instead of the actual 'Tharik' chat.
+    """
+    target = (search_term or "").strip().lower()
+    if not target:
+        return False
+    try:
+        import uiautomation as auto
+        from collections import deque
+        from computer_use import WindowsInputBackend
+
+        with auto.UIAutomationInitializerInThread():
+            fg = auto.GetForegroundControl()
+            if not fg:
+                return False
+
+            messages_y: Optional[int] = None
+            candidates: list[tuple[int, int, int, int]] = []  # (score, y, cx, cy)
+            queue = deque([(fg, 0)])
+            visited = 0
+            while queue and visited < 350:
+                ctrl, depth = queue.popleft()
+                visited += 1
+                try:
+                    name = (getattr(ctrl, "Name", "") or "").strip()
+                    low = name.lower()
+                    rect = getattr(ctrl, "BoundingRectangle", None)
+                    if rect and rect.width() > 4 and rect.height() > 4:
+                        # Record vertical position of the "Messages" section heading
+                        if low == "messages" and rect.left < 550 and rect.top > 120:
+                            if messages_y is None or rect.top < messages_y:
+                                messages_y = int(rect.top)
+                        # Only consider search-list column items (left sidebar)
+                        if rect.left < 550 and rect.top > 120 and rect.height() >= 24 and low:
+                            if low not in {"all", "groups", "chats", "contacts", "messages", "unread", "favorites"}:
+                                if low == target:
+                                    score = 100
+                                elif low.startswith(target):
+                                    score = 80
+                                elif target in low:
+                                    score = 60
+                                else:
+                                    score = 0
+                                if score > 0:
+                                    cx = int((rect.left + rect.right) / 2)
+                                    cy = int((rect.top + rect.bottom) / 2)
+                                    candidates.append((score, int(rect.top), cx, cy))
+                    if depth < 7:
+                        for child in ctrl.GetChildren():
+                            queue.append((child, depth + 1))
+                except Exception:
+                    continue
+
+            # Strictly exclude any row sitting below the "Messages" heading
+            safe_candidates = [
+                c for c in candidates if messages_y is None or c[1] < messages_y
+            ]
+            if not safe_candidates:
+                return False
+            safe_candidates.sort(key=lambda c: (-c[0], c[1]))
+            _, _, cx, cy = safe_candidates[0]
+            WindowsInputBackend().click(cx, cy, button="left", count=1)
+            return True
+    except Exception:
+        return False
+
+
 def dispatch_whatsapp_desktop(search_term: str, message: str, auto_send: bool = True):
     """
     Opens/activates WhatsApp Desktop, searches for contact or group name in search bar,
-    navigates to the first result via Down Arrow, opens chat with Enter, pastes message,
-    and automatically sends the message.
+    prefers the matching row under Chats/Contacts (never Messages), pastes message,
+    and optionally sends it.
     """
     # 1. Bring WhatsApp to front or launch with robust polling
     if not _activate_whatsapp_window():
@@ -1761,17 +1832,11 @@ def dispatch_whatsapp_desktop(search_term: str, message: str, auto_send: bool = 
                 pass
             return
 
-    # 2. Press Escape twice to dismiss any open search query, menu, or dialog
-    _press_key_hardware(VK_ESCAPE)
-    time.sleep(0.12)
-    _press_key_hardware(VK_ESCAPE)
-    time.sleep(0.15)
-
-    # 3. Focus search bar (Ctrl + F)
+    # 2. Focus search bar (Ctrl + F) — avoids double-Esc which triggers the kill switch!
     _hotkey_ctrl(VK_F)
     time.sleep(0.3)
 
-    # 4. Clear any existing text in the search bar (Ctrl + A, Backspace)
+    # 3. Clear any existing text in the search bar (Ctrl + A, Backspace)
     try:
         import win32com.client
         wscript = win32com.client.Dispatch("WScript.Shell")
@@ -1780,25 +1845,29 @@ def dispatch_whatsapp_desktop(search_term: str, message: str, auto_send: bool = 
         pass
     time.sleep(0.12)
 
-    # 5. Type/paste the search term (contact name, group name, or raw search query)
+    # 4. Paste the search term (contact name, group name, or raw search query)
     _set_clipboard_text(search_term)
     _hotkey_ctrl(VK_V)
     time.sleep(1.0)  # Allow WhatsApp search engine to query SQLite and render results list
 
-    # 6. Navigate to top search result (Down Arrow) and open it (Enter)
-    _press_key_hardware(VK_DOWN)
-    time.sleep(0.2)
-    _press_key_hardware(VK_RETURN)
+    # 5. Click the exact/best matching row under Chats/Contacts (skip 'Messages' matches!)
+    clicked = _click_whatsapp_search_result(search_term)
+    if not clicked:
+        # Fallback only if UIA could not read the list — do NOT auto-send blindly on fallback
+        _press_key_hardware(VK_DOWN)
+        time.sleep(0.2)
+        _press_key_hardware(VK_RETURN)
+        auto_send = False
     time.sleep(1.0)  # Wait for conversation to load, history to render, and message box to gain focus
 
-    # 7. Paste message into chat input field (select all first to prevent duplicates)
+    # 6. Paste message into chat input field (select all first to prevent duplicates)
     _set_clipboard_text(message)
     _hotkey_ctrl(VK_A)
     time.sleep(0.06)
     _hotkey_ctrl(VK_V)
     time.sleep(0.35)  # Allow WhatsApp UI to process the paste and enable the send state
 
-    # 8. If auto_send requested, dispatch multi-stage Enter keystrokes
+    # 7. If auto_send requested, dispatch multi-stage Enter keystrokes
     if auto_send:
         # Immediate multi-layered pulse directly into the active focused input box
         _send_whatsapp_enter_keystrokes(ensure_focus=False)

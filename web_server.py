@@ -994,6 +994,9 @@ async def voice_transcribe(audio: UploadFile = File(...), lang: str = Form("auto
                 beam_size=5,
                 temperature=0.0,
                 condition_on_previous_text=False,
+                repetition_penalty=1.15,
+                no_repeat_ngram_size=3,
+                compression_ratio_threshold=2.2,
                 no_speech_threshold=0.55,
                 log_prob_threshold=-0.8,
                 vad_filter=True,
@@ -1004,6 +1007,8 @@ async def voice_transcribe(audio: UploadFile = File(...), lang: str = Form("auto
                 ),
             )
             raw_text = " ".join(s.text.strip() for s in segments).strip()
+            # Collapse runaway Tamil/English Whisper repetition loops
+            raw_text = re.sub(r"(.{2,18}?)\1{3,}", r"\1", raw_text).strip()
             if not raw_text:
                 return None
             return {

@@ -870,10 +870,15 @@ def transcribe_wav_offline(wav_bytes: bytes, lang: str = "auto") -> Tuple[bool, 
             beam_size=4,
             temperature=0.0,
             condition_on_previous_text=False,
+            repetition_penalty=1.15,
+            no_repeat_ngram_size=3,
+            compression_ratio_threshold=2.2,
             vad_filter=True,
             vad_parameters={"threshold": 0.30, "min_silence_duration_ms": 250},
         )
         txt = " ".join(s.text.strip() for s in segments).strip()
+        # Collapse runaway Tamil/English Whisper repetition loops (e.g. கொண்டுக்கொண்டுக்கொண்டு...)
+        txt = re.sub(r"(.{2,18}?)\1{3,}", r"\1", txt).strip()
         return (bool(txt), txt)
     except Exception:
         return False, ""
