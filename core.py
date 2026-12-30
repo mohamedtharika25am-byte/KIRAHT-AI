@@ -1925,6 +1925,31 @@ def check_deterministic_intent(user_text: str, call_me: str = "Sir") -> Tuple[bo
     if is_file_fu:
         return True, "file_system", "contextual_file_open", file_fu_res
 
+    # 0.00c Closed-loop Computer-Use Actions (runs BEFORE legacy WhatsApp regex
+    # so the Web HUD 'Msg Confirm' toggle is never bypassed!)
+    from intent_planner import classify_user_intent as _classify_cu_intent
+    _cu_plan = _classify_cu_intent(raw)
+    if _cu_plan.intent in ("search_site", "open_in_browser", "send_app_message", "type_app_message"):
+        from computer_use import DesktopActions
+        cu_res = DesktopActions().run_intent(raw, call_me=call_me)
+        if cu_res.status == "NEEDS_CONFIRMATION":
+            return True, "computer_use", _cu_plan.intent, (
+                f"{call_me}, confirmation required before sending message to '{_cu_plan.target}' on {_cu_plan.app.title()}. "
+                "Toggle 'Msg Confirm' OFF in the Web HUD if you want direct sending."
+            )
+        if cu_res.status == "STOPPED":
+            return True, "computer_use", _cu_plan.intent, f"{call_me}, action stopped ({cu_res.error or 'kill switch'})."
+        if cu_res.status == "COMPLETED":
+            if _cu_plan.intent == "search_site":
+                return True, "computer_use", "search_site", f"{call_me}, opened {_cu_plan.app.title()} search for '{_cu_plan.payload}'."
+            if _cu_plan.intent == "open_in_browser":
+                return True, "computer_use", "open_in_browser", f"{call_me}, opened '{_cu_plan.target}' in {_cu_plan.browser.title()}."
+            if _cu_plan.intent == "send_app_message":
+                return True, "computer_use", "send_app_message", str(cu_res.observed.get("response") or f"{call_me}, message sent to {_cu_plan.target}.")
+            if _cu_plan.intent == "type_app_message":
+                return True, "computer_use", "type_app_message", f"{call_me}, opened {_cu_plan.app.title()} for '{_cu_plan.target}'."
+        return True, "computer_use", _cu_plan.intent, f"{call_me}, action failed: {cu_res.error or 'could not verify on screen'}."
+
     # 0.0 Direct WhatsApp Messaging Intent (English & Tanglish)
     is_wa, wa_cat, wa_tool, wa_res = handle_direct_whatsapp(cleaned, call_me)
     if is_wa:
@@ -2148,6 +2173,11 @@ async def process_user_message_stream(
     call_me = memory.get("call_me", "Sir")
 
     # 1. Processing state & log User activity
+    try:
+        from computer_use import AssistantState, state_bus
+        state_bus.set(AssistantState.THINKING, detail=cleaned[:60], action="process_message")
+    except Exception:
+        pass
     yield {"type": "status", "state": "PROCESSING", "detail": "Analyzing user request..."}
     yield {"type": "activity", "actor": "User", "action": "Prompt", "detail": cleaned}
     add_chat_history_message("user", cleaned)
@@ -2155,6 +2185,12 @@ async def process_user_message_stream(
     # 2. Check Deterministic Intent Router first
     is_handled, category, tool_name, result = check_deterministic_intent(cleaned, call_me)
     if is_handled:
+        if category != "computer_use":
+            try:
+                from computer_use import AssistantState, state_bus
+                state_bus.set(AssistantState.COMPLETED, detail=tool_name or category, action=category)
+            except Exception:
+                pass
         display_tool = tool_name
         is_screenshot = ("screenshot" in cleaned.lower() or "screen shot" in cleaned.lower() or "screenshot" in result.lower())
         if is_screenshot:

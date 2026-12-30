@@ -1236,24 +1236,41 @@ async def websocket_endpoint(websocket: WebSocket):
         history = load_chat_history()
         await manager.send_json(websocket, {"type": "chat_history", "messages": history})
 
-        # 3. Status READY
+        # 3. Status READY + live computer-use state
         await manager.send_json(websocket, {
             "type": "status",
             "state": "READY",
             "detail": "KIRAHT AI Online",
         })
+        try:
+            from computer_use import state_bus
+            await manager.send_json(websocket, {"type": "cu_state", **state_bus.current().to_dict()})
+        except Exception:
+            pass
     except Exception as err:
         print(f"[!] WebSocket handshake error: {err}")
 
-    # Background task to push live telemetry (alarm/prayer reminders run in single shared watcher)
+    # Background task to push live telemetry + live computer-use state
     async def telemetry_pusher():
+        last_cu_ts = 0.0
+        tick = 0
         while True:
             try:
-                await asyncio.sleep(1.5)
+                await asyncio.sleep(0.5)
                 if websocket not in manager.active_connections:
                     break
-                live_telem = await asyncio.to_thread(get_system_telemetry)
-                await manager.send_json(websocket, {"type": "telemetry", "data": live_telem})
+                tick += 1
+                try:
+                    from computer_use import state_bus
+                    snap = state_bus.current()
+                    if snap.timestamp != last_cu_ts:
+                        last_cu_ts = snap.timestamp
+                        await manager.send_json(websocket, {"type": "cu_state", **snap.to_dict()})
+                except Exception:
+                    pass
+                if tick % 3 == 0:
+                    live_telem = await asyncio.to_thread(get_system_telemetry)
+                    await manager.send_json(websocket, {"type": "telemetry", "data": live_telem})
             except asyncio.CancelledError:
                 break
             except Exception:

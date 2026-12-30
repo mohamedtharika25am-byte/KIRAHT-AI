@@ -91,6 +91,35 @@ class TestPhase5TanglishAndSafety(unittest.TestCase):
         self.assertIn('id="cu-confirm-send-toggle"', html)
         self.assertIn("initComputerUseHud", js)
         self.assertIn("window.setKirahtActionState", js)
+        self.assertIn("case 'cu_state':", js)
+
+    def test_core_live_brain_routes_computer_use_intents(self) -> None:
+        from unittest.mock import patch
+        import core
+        from computer_use import ActionResult
+
+        with patch("computer_use.DesktopActions.run_intent") as mock_run:
+            mock_run.return_value = ActionResult(action="search_site", status="COMPLETED", verified=True)
+            handled, cat, tool, msg = core.check_deterministic_intent("YouTube la Python tutorial search pannu", "Sir")
+            self.assertTrue(handled)
+            self.assertEqual(cat, "computer_use")
+            self.assertEqual(tool, "search_site")
+            self.assertIn("Python tutorial", msg)
+
+            mock_run.return_value = ActionResult(
+                action="send_message",
+                status="NEEDS_CONFIRMATION",
+                unconfirmed=True,
+                error="Confirmation required before sending a message.",
+            )
+            handled2, cat2, tool2, msg2 = core.check_deterministic_intent(
+                "WhatsApp open pannitu Tharik ku message send pannu: vanakkam",
+                "Sir",
+            )
+            self.assertTrue(handled2)
+            self.assertEqual(cat2, "computer_use")
+            self.assertEqual(tool2, "send_app_message")
+            self.assertIn("confirmation required", msg2.lower())
 
 
 if __name__ == "__main__":

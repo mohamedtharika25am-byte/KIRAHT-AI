@@ -241,6 +241,12 @@
         updateStatus(packet.state, packet.detail);
         break;
 
+      case 'cu_state':
+        if (typeof window.setKirahtActionState === 'function') {
+          window.setKirahtActionState(packet.state, packet.detail || '');
+        }
+        break;
+
       case 'telemetry':
         updateTelemetry(packet.data);
         break;
