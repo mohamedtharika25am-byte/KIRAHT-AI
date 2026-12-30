@@ -334,6 +334,7 @@ class DynamicIslandApp:
         self.root.bind("<Control-K>", self._on_ctrl_k)
         self._start_ipc_server()
         self._start_hotkey_listener()
+        self._start_killswitch_monitor()
         self._start_island_monitor()
         self._animate_loop()
 
@@ -1506,16 +1507,77 @@ class DynamicIslandApp:
             except Exception:
                 pass
 
+    def _watch_alt_v_release(self) -> None:
+        """Hold-to-talk watcher: stops voice capture when Alt or V is released."""
+        if sys.platform != "win32" or not _user32:
+            return
+        # Brief grace window so initial tap doesn't immediately stop capture
+        time.sleep(0.18)
+        while not self._stop_all.is_set() and self.is_recording and not self._voice_stop_event.is_set():
+            try:
+                alt_down = bool(_user32.GetAsyncKeyState(VK_MENU) & 0x8000)
+                v_down = bool(_user32.GetAsyncKeyState(VK_V) & 0x8000)
+                if not (alt_down and v_down):
+                    self._voice_stop_event.set()
+                    break
+            except Exception:
+                break
+            time.sleep(0.025)
+
+    def _start_killswitch_monitor(self) -> None:
+        """Starts global double-Esc KillSwitch (Option A: Esc twice within 1.0s)."""
+        try:
+            from computer_use import AssistantState, KillSwitch, UserInputMonitor, state_bus
+            self._killswitch = KillSwitch(window_s=1.0)
+            self._input_monitor = UserInputMonitor(killswitch=self._killswitch)
+            self._input_monitor.start()
+
+            def _watch_ks() -> None:
+                while not self._stop_all.is_set():
+                    if self._killswitch.stopped:
+                        reason = self._killswitch.reason or "Esc pressed twice"
+                        self._killswitch.reset()
+                        state_bus.set(AssistantState.FAILED, detail=f"Stopped: {reason}", action="killswitch")
+                        self._ui_queue.put(lambda r=reason: self._on_killswitch_triggered(r))
+                    time.sleep(0.08)
+
+            threading.Thread(target=_watch_ks, name="kiraht-killswitch-watch", daemon=True).start()
+        except Exception:
+            pass
+
+    def _on_killswitch_triggered(self, reason: str) -> None:
+        """Stops active voice capture and displays stop feedback on the Dynamic Island."""
+        self._voice_stop_event.set()
+        self.is_recording = False
+        self.is_busy = False
+        try:
+            self.mic_btn.config(bg="#132238", text="🎙️")
+        except Exception:
+            pass
+        self.set_state("idle", "READY")
+        self._show_reply_tray(f"🛑 Stopped ({reason})")
+
     def _toggle_voice_hotkey(self) -> None:
-        """Global Alt+V handler: expands pill if collapsed and toggles voice recording."""
+        """Global Alt+V hold-to-talk + barge-in handler."""
         if self.is_recording:
             self._voice_stop_event.set()
             return
+        # Allow barge-in: if busy/speaking, clear busy flag so user can immediately speak
+        if self.is_busy:
+            self.is_busy = False
         if not self.is_expanded:
             self.set_expanded(True)
-            self.root.after(120, self._toggle_voice_capture)
+            self.root.after(90, self._start_hold_voice_capture)
         else:
-            self._toggle_voice_capture()
+            self._start_hold_voice_capture()
+
+    def _start_hold_voice_capture(self) -> None:
+        """Starts voice capture and stops automatically when Alt+V is released."""
+        if self.is_recording:
+            return
+        self._toggle_voice_capture()
+        if self.is_recording:
+            threading.Thread(target=self._watch_alt_v_release, name="kiraht-altv-hold", daemon=True).start()
 
     def _start_voice_from_menu(self) -> None:
         self.set_expanded(True)
