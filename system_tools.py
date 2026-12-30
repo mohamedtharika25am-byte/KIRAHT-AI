@@ -1727,28 +1727,22 @@ def is_whatsapp_focused() -> bool:
         pass
     return False
 
-def _click_whatsapp_search_result(search_term: str) -> bool:
-    """Finds and clicks the matching contact/chat in WhatsApp's Chats/Contacts section.
-
-    Explicitly avoids clicking rows below the 'Messages' search heading so a chat
-    whose message history merely contains the keyword (e.g. 'Deepak Aids' containing
-    'tharik jarvis') is never opened instead of the actual 'Tharik' chat.
-    """
+def _find_whatsapp_search_matches(search_term: str) -> list[dict[str, Any]]:
+    """Returns deduplicated matching chats/contacts strictly above the 'Messages' heading."""
     target = (search_term or "").strip().lower()
     if not target:
-        return False
+        return []
     try:
         import uiautomation as auto
         from collections import deque
-        from computer_use import WindowsInputBackend
 
         with auto.UIAutomationInitializerInThread():
             fg = auto.GetForegroundControl()
             if not fg:
-                return False
+                return []
 
             messages_y: Optional[int] = None
-            candidates: list[tuple[int, int, int, int]] = []  # (score, y, cx, cy)
+            raw_candidates: list[dict[str, Any]] = []
             queue = deque([(fg, 0)])
             visited = 0
             while queue and visited < 350:
@@ -1759,11 +1753,9 @@ def _click_whatsapp_search_result(search_term: str) -> bool:
                     low = name.lower()
                     rect = getattr(ctrl, "BoundingRectangle", None)
                     if rect and rect.width() > 4 and rect.height() > 4:
-                        # Record vertical position of the "Messages" section heading
                         if low == "messages" and rect.left < 550 and rect.top > 120:
                             if messages_y is None or rect.top < messages_y:
                                 messages_y = int(rect.top)
-                        # Only consider search-list column items (left sidebar)
                         if rect.left < 550 and rect.top > 120 and rect.height() >= 24 and low:
                             if low not in {"all", "groups", "chats", "contacts", "messages", "unread", "favorites"}:
                                 if low == target:
@@ -1775,34 +1767,81 @@ def _click_whatsapp_search_result(search_term: str) -> bool:
                                 else:
                                     score = 0
                                 if score > 0:
-                                    cx = int((rect.left + rect.right) / 2)
-                                    cy = int((rect.top + rect.bottom) / 2)
-                                    candidates.append((score, int(rect.top), cx, cy))
+                                    raw_candidates.append({
+                                        "name": name,
+                                        "score": score,
+                                        "y": int(rect.top),
+                                        "x": int((rect.left + rect.right) / 2),
+                                        "cy": int((rect.top + rect.bottom) / 2),
+                                    })
                     if depth < 7:
                         for child in ctrl.GetChildren():
                             queue.append((child, depth + 1))
                 except Exception:
                     continue
 
-            # Strictly exclude any row sitting below the "Messages" heading
-            safe_candidates = [
-                c for c in candidates if messages_y is None or c[1] < messages_y
-            ]
-            if not safe_candidates:
-                return False
-            safe_candidates.sort(key=lambda c: (-c[0], c[1]))
-            _, _, cx, cy = safe_candidates[0]
-            WindowsInputBackend().click(cx, cy, button="left", count=1)
-            return True
+            safe = [c for c in raw_candidates if messages_y is None or c["y"] < messages_y]
+            safe.sort(key=lambda c: (-c["score"], c["y"]))
+
+            # Deduplicate identical names (same contact can appear under Chats & Contacts)
+            seen: set[str] = set()
+            deduped: list[dict[str, Any]] = []
+            for item in safe:
+                key = item["name"].strip().lower()
+                if key not in seen:
+                    seen.add(key)
+                    deduped.append(item)
+            return deduped
     except Exception:
-        return False
+        return []
 
 
-def dispatch_whatsapp_desktop(search_term: str, message: str, auto_send: bool = True):
+def resolve_whatsapp_disambiguation(
+    search_term: str,
+    matches: list[dict[str, Any]],
+) -> tuple[str, dict[str, Any] | None, list[str]]:
+    """Decide whether to click a unique match or ask the user to disambiguate.
+
+    Returns:
+      ("UNIQUE", match_dict, [name])
+      ("AMBIGUOUS", None, [name1, name2, ...])
+      ("NONE", None, [])
+    """
+    if not matches:
+        return "NONE", None, []
+    if len(matches) == 1:
+        return "UNIQUE", matches[0], [str(matches[0].get("name") or "")]
+    target = (search_term or "").strip().lower()
+    exact = [m for m in matches if str(m.get("name") or "").strip().lower() == target]
+    if len(exact) == 1:
+        return "UNIQUE", exact[0], [str(exact[0].get("name") or "")]
+    names = [str(m.get("name") or "").strip() for m in matches if str(m.get("name") or "").strip()]
+    return "AMBIGUOUS", None, names[:6]
+
+
+def _click_whatsapp_search_result(search_term: str) -> tuple[str, list[str]]:
+    """Clicks a unique matching WhatsApp chat/contact, or returns ('AMBIGUOUS', names)."""
+    matches = _find_whatsapp_search_matches(search_term)
+    status, chosen, names = resolve_whatsapp_disambiguation(search_term, matches)
+    if status == "UNIQUE" and chosen is not None:
+        try:
+            from computer_use import WindowsInputBackend
+            WindowsInputBackend().click(int(chosen["x"]), int(chosen["cy"]), button="left", count=1)
+            return "CLICKED", names
+        except Exception:
+            return "NONE", []
+    return status, names
+
+
+def dispatch_whatsapp_desktop(search_term: str, message: str, auto_send: bool = True) -> tuple[str, list[str]]:
     """
     Opens/activates WhatsApp Desktop, searches for contact or group name in search bar,
-    prefers the matching row under Chats/Contacts (never Messages), pastes message,
-    and optionally sends it.
+    asks for confirmation if multiple matching chats/contacts exist (e.g. 'Tharik' vs
+    'Tharik Owner'), otherwise clicks the Chats/Contacts match (never Messages), pastes
+    message, and optionally sends it.
+
+    Returns:
+      ("SENT" | "FILLED" | "AMBIGUOUS" | "UNFOCUSED", candidate_names)
     """
     # 1. Bring WhatsApp to front or launch with robust polling
     if not _activate_whatsapp_window():
@@ -1830,7 +1869,7 @@ def dispatch_whatsapp_desktop(search_term: str, message: str, auto_send: bool = 
                 os.startfile(f"whatsapp://send?text={urllib.parse.quote(message)}")
             except Exception:
                 pass
-            return
+            return "UNFOCUSED", []
 
     # 2. Focus search bar (Ctrl + F) — avoids double-Esc which triggers the kill switch!
     _hotkey_ctrl(VK_F)
@@ -1850,9 +1889,12 @@ def dispatch_whatsapp_desktop(search_term: str, message: str, auto_send: bool = 
     _hotkey_ctrl(VK_V)
     time.sleep(1.0)  # Allow WhatsApp search engine to query SQLite and render results list
 
-    # 5. Click the exact/best matching row under Chats/Contacts (skip 'Messages' matches!)
-    clicked = _click_whatsapp_search_result(search_term)
-    if not clicked:
+    # 5. Match row under Chats/Contacts (ask user if multiple people match!)
+    click_status, names = _click_whatsapp_search_result(search_term)
+    if click_status == "AMBIGUOUS":
+        # Stop safely — do NOT pick randomly or send!
+        return "AMBIGUOUS", names
+    if click_status != "CLICKED":
         # Fallback only if UIA could not read the list — do NOT auto-send blindly on fallback
         _press_key_hardware(VK_DOWN)
         time.sleep(0.2)
@@ -1883,6 +1925,8 @@ def dispatch_whatsapp_desktop(search_term: str, message: str, auto_send: bool = 
                 _send_whatsapp_enter_keystrokes(ensure_focus=True)
 
         threading.Thread(target=_bg_enter_watchdog, daemon=True).start()
+        return "SENT", names
+    return "FILLED", names
 
 def _safe_paste_into_chat(message: str, auto_send: bool = False, delay: float = 1.3):
     """
@@ -2041,7 +2085,15 @@ def send_whatsapp_message(target: str, message: str, call_me: str = "Sir", is_gr
             display_name = target.strip()
         else:
             try:
-                dispatch_whatsapp_desktop(target.strip(), message, auto_send=auto_send)
+                status, names = dispatch_whatsapp_desktop(target.strip(), message, auto_send=auto_send)
+                if status == "AMBIGUOUS" and names:
+                    opts = ", ".join(f"{i + 1}) {n}" for i, n in enumerate(names))
+                    return (
+                        f"{call_me}, multiple WhatsApp matches found for '{target}': {opts}. "
+                        "Please confirm the exact name before I send your message."
+                    )
+                if status == "FILLED":
+                    return f"{call_me}, opened WhatsApp Desktop for '{target.title()}' with your message pre-filled. Please review and press Enter to send."
                 return f"{call_me}, opened WhatsApp Desktop and searched for '{target.title()}' with your message: '{message}'."
             except Exception as search_err:
                 return f"{call_me}, contact '{target}' was not found in your contacts and desktop search failed: {search_err}"

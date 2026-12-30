@@ -121,6 +121,27 @@ class TestPhase5TanglishAndSafety(unittest.TestCase):
             self.assertEqual(tool2, "send_app_message")
             self.assertIn("confirmation required", msg2.lower())
 
+    def test_whatsapp_multi_match_disambiguation(self) -> None:
+        from system_tools import resolve_whatsapp_disambiguation
+
+        # Two partial matches ('Tharik (03/12/2026)' & 'Tharik Owner') -> MUST ask!
+        matches = [
+            {"name": "Tharik (03/12/2026)", "score": 80, "y": 240, "x": 220, "cy": 260},
+            {"name": "Tharik Owner", "score": 80, "y": 340, "x": 220, "cy": 360},
+        ]
+        status, chosen, names = resolve_whatsapp_disambiguation("tharik", matches)
+        self.assertEqual(status, "AMBIGUOUS")
+        self.assertIsNone(chosen)
+        self.assertEqual(names, ["Tharik (03/12/2026)", "Tharik Owner"])
+
+        # Exact match ('Tharik Owner') -> UNIQUE
+        status2, chosen2, _ = resolve_whatsapp_disambiguation("Tharik Owner", matches)
+        self.assertEqual(status2, "UNIQUE")
+        self.assertEqual(chosen2["name"], "Tharik Owner")
+
+        # Empty list -> NONE
+        self.assertEqual(resolve_whatsapp_disambiguation("nobody", []), ("NONE", None, []))
+
 
 if __name__ == "__main__":
     unittest.main()
