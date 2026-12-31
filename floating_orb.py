@@ -428,8 +428,19 @@ class DynamicIslandApp:
         self.idle_canvas.bind("<ButtonPress-1>", self._on_press)
         self.idle_canvas.bind("<B1-Motion>", self._on_drag)
         self.idle_canvas.bind("<ButtonRelease-1>", self._on_release)
-        self.idle_canvas.bind("<Double-Button-1>", lambda _e: self._open_full_hud())
+        self.idle_canvas.bind("<Double-Button-1>", self._on_idle_double_click)
         self.idle_canvas.bind("<Button-3>", self._on_right_click)
+
+    def _on_idle_double_click(self, event) -> None:
+        """Double-clicking the green status dot closes the Island; elsewhere opens Web HUD."""
+        try:
+            hit_zone = int(getattr(self, "IDLE_WIDTH", 160)) - 36
+            if int(getattr(event, "x", 0)) >= hit_zone:
+                self.shutdown()
+                return
+        except Exception:
+            pass
+        self._open_full_hud()
 
     def _build_fluid_cloud(self) -> None:
         """ColorOS 17-inspired Fluid Cloud capsule: live timer or mini media controls + '>' swipe to normal."""
