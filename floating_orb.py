@@ -57,10 +57,12 @@ MOD_ALT = 0x0001
 MOD_NOREPEAT = 0x4000
 VK_SPACE = 0x20
 VK_V = 0x56
+VK_F6 = 0x75
 VK_MENU = 0x12
 WM_HOTKEY = 0x0312
 HK_ALT_SPACE = 9101
 HK_ALT_V = 9102
+HK_F6_TOGGLE = 9103
 
 _user32 = ctypes.windll.user32 if sys.platform == "win32" else None
 _gdi32 = ctypes.windll.gdi32 if sys.platform == "win32" else None
@@ -1800,20 +1802,25 @@ class DynamicIslandApp:
         if sys.platform != "win32" or not _user32:
             return
 
-        def _fallback_poller(poll_space: bool = True, poll_v: bool = True):
+        def _fallback_poller(poll_space: bool = True, poll_v: bool = True, poll_f6: bool = True):
             was_space = False
             was_v = False
+            was_f6 = False
             while not self._stop_all.is_set():
                 try:
                     alt_down = bool(_user32.GetAsyncKeyState(VK_MENU) & 0x8000)
                     space_down = poll_space and bool(_user32.GetAsyncKeyState(VK_SPACE) & 0x8000)
                     v_down = poll_v and bool(_user32.GetAsyncKeyState(VK_V) & 0x8000)
+                    f6_down = poll_f6 and bool(_user32.GetAsyncKeyState(VK_F6) & 0x8000)
                     if alt_down and space_down and not was_space:
+                        self._ui_queue.put(self.request_toggle)
+                    if f6_down and not was_f6 and not alt_down:
                         self._ui_queue.put(self.request_toggle)
                     if alt_down and v_down and not was_v:
                         self._ui_queue.put(self._toggle_voice_hotkey)
                     was_space = bool(alt_down and space_down)
                     was_v = bool(alt_down and v_down)
+                    was_f6 = bool(f6_down and not alt_down)
                 except Exception:
                     pass
                 time.sleep(0.025)
@@ -1821,32 +1828,39 @@ class DynamicIslandApp:
         def _win32_hotkey_loop():
             reg_space = False
             reg_v = False
+            reg_f6 = False
             try:
                 reg_space = bool(_user32.RegisterHotKey(None, HK_ALT_SPACE, MOD_ALT | MOD_NOREPEAT, VK_SPACE))
                 reg_v = bool(_user32.RegisterHotKey(None, HK_ALT_V, MOD_ALT | MOD_NOREPEAT, VK_V))
+                reg_f6 = bool(_user32.RegisterHotKey(None, HK_F6_TOGGLE, MOD_NOREPEAT, VK_F6))
                 # Always start fast edge-triggered poller for whichever hotkey OS refused to register!
-                if not reg_space or not reg_v:
+                if not reg_space or not reg_v or not reg_f6:
                     threading.Thread(
                         target=_fallback_poller,
-                        args=(not reg_space, not reg_v),
+                        args=(not reg_space, not reg_v, not reg_f6),
                         daemon=True,
                     ).start()
-                if reg_space or reg_v:
+                if reg_space or reg_v or reg_f6:
                     msg = wintypes.MSG()
                     while not self._stop_all.is_set() and _user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                         if msg.message == WM_HOTKEY:
-                            if msg.wParam == HK_ALT_SPACE:
+                            if msg.wParam in (HK_ALT_SPACE, HK_F6_TOGGLE):
                                 self._ui_queue.put(self.request_toggle)
                             elif msg.wParam == HK_ALT_V:
                                 self._ui_queue.put(self._toggle_voice_hotkey)
                         _user32.TranslateMessage(ctypes.byref(msg))
                         _user32.DispatchMessageW(ctypes.byref(msg))
             except Exception:
-                threading.Thread(target=_fallback_poller, args=(True, True), daemon=True).start()
+                threading.Thread(target=_fallback_poller, args=(True, True, True), daemon=True).start()
             finally:
                 if reg_space:
                     try:
                         _user32.UnregisterHotKey(None, HK_ALT_SPACE)
+                    except Exception:
+                        pass
+                if reg_f6:
+                    try:
+                        _user32.UnregisterHotKey(None, HK_F6_TOGGLE)
                     except Exception:
                         pass
                 if reg_v:

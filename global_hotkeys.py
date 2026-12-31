@@ -39,6 +39,7 @@ WM_HOTKEY = 0x0312
 WM_QUIT = 0x0012
 
 # Virtual Key Codes
+VK_F6 = 0x75
 VK_F8 = 0x77
 VK_F9 = 0x78
 VK_F10 = 0x79
@@ -335,6 +336,7 @@ def _poller_worker(stop_evt: threading.Event):
             shift = _is_down(VK_SHIFT)
             win = _is_down(VK_LWIN) or _is_down(VK_RWIN)
 
+            f6 = _is_down(VK_F6)
             f9 = _is_down(VK_F9)
             f10 = _is_down(VK_F10)
             f8 = _is_down(VK_F8)
@@ -357,6 +359,15 @@ def _poller_worker(stop_evt: threading.Event):
                 except Exception:
                     pass
                 time.sleep(0.5)
+            elif f6 and not ctrl and not alt and not shift and not win:
+                # Temporary single-key F6 trigger for Dynamic Island (launch if not running)
+                try:
+                    from floating_orb import send_orb_ipc_command
+                    if not send_orb_ipc_command("PING", timeout=0.12):
+                        threading.Thread(target=_trigger_orb_toggle, daemon=True).start()
+                except Exception:
+                    pass
+                time.sleep(0.45)
             elif alt and space and not ctrl and not shift and not win:
                 # Only launch if floating_orb isn't already active
                 try:
